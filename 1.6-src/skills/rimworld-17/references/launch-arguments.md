@@ -14,8 +14,8 @@ parser; it is not a promise that every mod or native dependency has no other fla
 | `-Headless` | Uses the graphics-free update loop. No graphics device or ordinary render loop. Choose only for nonvisual work, and verify the bridge capabilities needed. |
 | `-WindowSize=1920,1080` | Parses two comma-separated integers, sets initial dimensions and locks engine size changes. Default engine dimensions are 1920×1080 before preferences/overrides. |
 | `-WindowPos=0,0` | Parses two comma-separated integers, sets initial position and locks engine position changes. |
-| `-savedatafolder=/absolute/profile` | Overrides Verse save/config data; also supplies the bootstrap's cache-root override. Use an absolute path to avoid working-directory ambiguity. It does not relocate the inspected macOS engine file log. |
-| `-mod=id.one;id.two` | One runtime mod-list override; Core and compatible installed official DLCs precede the supplied mods, followed by sorting. See details below. |
+| `-savedatafolder=/absolute/profile` | Overrides Verse save/config data; also supplies the bootstrap's cache-root override. Use an absolute path to avoid working-directory ambiguity. It does not relocate the inspected macOS engine file log; on Windows build 5014 `Logs/Player.log` also stays in the default data folder. |
+| `-mod=id.one;id.two` | One runtime mod-list override; Core and compatible installed official DLCs precede the supplied mods, followed by sorting. Build 5014 accepts only mods in the local Mods folder. See details below. |
 | `-quicktest` | Existing quick-start mechanism; changes the Entry scene to Play once. Use bridge readiness/state to establish what game/map actually loaded. |
 | `-legacy-xml-deserializer` | Makes `LoadedModManager.ParseAndProcessXML` use `DirectXmlLoader.DefFromNode` instead of the default `DirectXmlToObjectNew.DefFromNodeNew`. Useful for a controlled Def-loading compatibility comparison. |
 
@@ -72,11 +72,49 @@ ownership/readiness checks or a command that terminates the preceding process.
 
 ## Mod-list behavior and config preservation
 
-Live build4981 tests selected Workshop Harmony successfully with numeric item ID
-`2009463077`. The suffixed ID `brrainz.harmony_steam` failed lookup and Harmony
-was omitted after a warning. Use the numeric ID for that Workshop item and verify
-the actual loaded root. The list is sorted, not an exact-order fixture; use an
-isolated ModsConfig profile for precise order or exclusion of installed DLCs.
+Build 5014 (1.7.5014 rev1195) accepts `-mod` entries only from the local Mods
+folder. `ApplyCommandLineModList` resolves each ID and then skips every match
+whose source is not `ContentSource.ModsFolder`. It logs
+`-mod: '<id>' is not in the local Mods folder, ignoring`. This drops Workshop
+Harmony for every ID form. RimWorld then rejects the RimBridgeServer assembly
+with a `ReflectionTypeLoadException` (`HarmonyLib.CodeInstruction`). No bridge
+code runs, so GABS reports only a connection timeout.
+
+For Workshop dependencies, give the `-savedatafolder` profile its own
+`Config/ModsConfig.xml`:
+
+```xml
+<ModsConfigData>
+  <activeMods>
+    <li>brrainz.harmony</li>
+    <li>ludeon.rimworld</li>
+    <li>ludeon.rimworld.biotech</li>
+    <li>brrainz.rimbridgeserver</li>
+    <li>your.package.id</li>
+  </activeMods>
+  <knownExpansions>
+    <li>ludeon.rimworld.biotech</li>
+  </knownExpansions>
+</ModsConfigData>
+```
+
+- The `ModsConfig` static constructor does not sort this list. Put Harmony first
+  and the DLCs after Core in release order.
+- Put every installed DLC in `knownExpansions`. RimWorld treats a missing one as
+  new: it activates that DLC and saves the file. Per the 5014 code, an installed
+  DLC that is listed in `knownExpansions` but not in `activeMods` stays off.
+- Use package IDs. If a local and a Workshop copy of a mod have the same package
+  ID, the Workshop copy gets the suffix `_steam`. For Harmony, `brrainz.harmony`
+  then selects the local copy and `brrainz.harmony_steam` the Workshop copy.
+- Do not list a Workshop folder name such as `2009463077`. On macOS build 5014
+  that entry loaded Harmony but broke Core's XML loading. RimWorld then reset the
+  profile to official mods only, and the already started bridge kept running on
+  that vanilla list. The cause is not known.
+- The `<version>` element is optional. If its major.minor version differs from
+  the game, RimWorld resets the file to official mods only.
+
+Windows and macOS runs on build 5014 loaded the bridge with this layout. See
+[sources](sources.md#build-5014-mod-list-check). Verify the actual Harmony root.
 
 `TryGetCommandLineModList` accepts either `-mod=...` or `-mod` followed by the
 value, case-insensitively. It takes the **first** occurrence, splits on semicolons
@@ -85,18 +123,21 @@ or commas, trims whitespace and discards empty entries. Use one complete list.
 `ApplyCommandLineModList` clears the runtime list, adds Core, adds official
 non-Core version-compatible installed mods, resolves the supplied IDs, removes
 duplicates and invokes `TrySortMods`. It first tries a lowercased package ID
-with Steam-postfix tolerance, then an exact folder-name fallback. Prefer package
-IDs. Missing mods produce a warning and are skipped; a successful launch alone
-does not prove the requested mod was loaded. Declared load-order constraints can
-change the supplied order. Required third-party dependencies are not explicitly
-added by this method, so include them yourself and inspect the actual result.
+with Steam-postfix tolerance, then an exact folder-name fallback. Then it skips
+matches outside the local Mods folder (above). Prefer package IDs. Missing mods
+produce a warning and are skipped. A successful launch alone does not prove that
+the requested mod was loaded. Declared load-order constraints can change the
+supplied order. This method does not add required third-party dependencies.
+Include them yourself and inspect the actual result.
 
 The user's supplied documentation says no ModsConfig.xml reads or writes occur.
-That differs from the inspected build: `ModsConfig`'s static constructor first
-loads the existing XML, may call `Reset`/`Save` for missing/outdated data or
-maintenance, and only then applies the override. `ModsConfig.Save` writes without
-checking `-mod`. The override method itself does not call `Save`. These facts
-establish an isolation requirement, not that every launch overwrites the file.
+Build 5014 differs. The `ModsConfig` static constructor first loads the existing
+XML. If the file is missing or from another major.minor version, it calls `Reset`,
+which saves. After maintenance changes, it calls `Save`. Only then does it apply
+the `-mod` list. After that, `ModsConfig.Save` logs
+`ModsConfig.xml not saved, the mod list came from the command line` and returns.
+These facts establish an isolation requirement, not that every launch overwrites
+the file.
 
 Use `-savedatafolder` with an isolated profile until a newer build's implementation
 or an actual before/after filesystem check establishes stronger guarantees.
@@ -111,16 +152,21 @@ element. Verse's value parser requires exactly one `=` in the whole argument,
 so avoid `=` inside the values of its flags. Different parsers mean one syntax
 does not imply support for another.
 
-An example GABS `args` fragment, to merge into an appropriate existing profile:
+An example GABS `args` fragment, to merge into an appropriate existing profile
+whose `Config/ModsConfig.xml` lists the mods (see above):
 
 ```json
 [
   "-NoWindow",
   "-WindowSize=1920,1080",
-  "-savedatafolder=/absolute/project/artifacts/rimworld-17-profile",
-  "-mod=2009463077;brrainz.rimbridgeserver;your.package.id"
+  "-savedatafolder=/absolute/project/artifacts/rimworld-17-profile"
 ]
 ```
+
+If every third-party mod is in the local Mods folder, a `-mod` list also works
+on build 5014, for example
+`"-mod=brrainz.harmony;brrainz.rimbridgeserver;your.package.id"` with a local
+Harmony copy. macOS runs of the bridge and Multiplayer use this form.
 
 The paths and final package ID above are placeholders, not installed configuration.
 Do not add shell quote characters inside those JSON strings. For a shell launch,

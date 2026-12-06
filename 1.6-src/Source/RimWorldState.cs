@@ -122,7 +122,7 @@ internal static class RimWorldState
     {
         var map = Find.CurrentMap;
         if (map == null)
-            throw new InvalidOperationException("No current map is active.");
+            throw new TargetLookupException("No current map is active.", TargetLookupException.NoCurrentMapCode);
 
         return map;
     }
@@ -167,6 +167,11 @@ internal static class RimWorldState
     public static Pawn ResolveCurrentMapPawn(string pawnName = null, string pawnId = null)
     {
         return ResolvePawn(pawnName, pawnId, AllCurrentMapPawns(CurrentMapOrThrow()), "current-map pawn");
+    }
+
+    public static Pawn ResolveAnyPawn(string pawnName = null, string pawnId = null)
+    {
+        return ResolvePawn(pawnName, pawnId, PawnsFinder.AllMapsCaravansAndTravellingTransporters_Alive, "pawn");
     }
 
     public static Pawn ResolveSelectedPawn(string pawnName = null, string pawnId = null)

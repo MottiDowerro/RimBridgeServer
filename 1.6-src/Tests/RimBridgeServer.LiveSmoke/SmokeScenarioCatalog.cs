@@ -50,6 +50,8 @@ internal static class SmokeScenarioCatalog
     public const string MapShiftRightClickQueueScenarioName = "map-shift-right-click-queue";
     public const string UltrafastBoostOptInScenarioName = "ultrafast-boost-opt-in";
     public const string WorldMainTabScenarioName = "world-main-tab";
+    public const string RepeatedRowClickScenarioName = "repeated-row-click";
+    public const string PawnAndPowerDetailsScenarioName = "pawn-and-power-details";
     private const string SaveLoadRoundTripSaveName = "rimbridge_live_smoke_save_load_roundtrip";
     private const string SaveModCompatibilityFixtureName = "rimbridge_live_smoke_missing_mod_guard";
     private const string SaveModCompatibilityOverrideFixtureName = "rimbridge_live_smoke_missing_mod_override";
@@ -221,7 +223,7 @@ internal static class SmokeScenarioCatalog
             [MissingMapTargetScenarioName] = new SmokeScenarioDefinition
             {
                 Name = MissingMapTargetScenarioName,
-                Description = "Look up a thing id that is not on the current map, verify an ordinary not-found failure without blocking attention, and verify that pausing still works.",
+                Description = "Look up a thing id at the main menu and then one that is not on the current map, verify ordinary failures without blocking attention, and verify that pausing still works.",
                 RunAsync = RunMissingMapTargetAsync
             },
             [ArchitectSingleCellZoneScenarioName] = new SmokeScenarioDefinition
@@ -253,6 +255,18 @@ internal static class SmokeScenarioCatalog
                 Name = WorldMainTabScenarioName,
                 Description = "Open the World main button through rimworld/open_main_tab, verify the world view opens without blocking attention, and close it again.",
                 RunAsync = RunWorldMainTabAsync
+            },
+            [RepeatedRowClickScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = RepeatedRowClickScenarioName,
+                Description = "Add two bills to a crafting spot, click the second bill's delete button, and verify that the first bill remains. Each bill draws its controls at the same local rect, so the click must not land on the first bill.",
+                RunAsync = RunRepeatedRowClickAsync
+            },
+            [PawnAndPowerDetailsScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = PawnAndPowerDetailsScenarioName,
+                Description = "Read every colonist with rimworld/get_pawn_details and check the skill levels against the base level, aptitude and disabled state. Place two adjacent batteries with god mode and verify that rimworld/list_power_nets reports one net with both batteries.",
+                RunAsync = RunPawnAndPowerDetailsAsync
             }
         };
 
@@ -1502,13 +1516,29 @@ internal static class SmokeScenarioCatalog
         var detailsMatches = JsonNodeHelpers.ReadArray(detailsSearch.StructuredContent, "matches");
         var logJobDetailsPath = ResolveDebugActionSearchPath(detailsMatches, @"Actions\T: Log Job Details");
 
-        var colonists = await context.CallGameToolAsync("debug_actions_pawn.list_colonists", "rimworld/list_colonists", new
+        // Log Job Details logs nothing for a pawn without a current job, for example in a paused game that an earlier
+        // scenario left behind. Advance the game until a colonist has a job.
+        string? pawnName = null;
+        for (var attempt = 0; attempt < 10 && pawnName == null; attempt++)
         {
-            currentMapOnly = true
-        }, cancellationToken);
-        context.EnsureSucceeded(colonists, "Listing current-map colonists for the pawn-target debug-action scenario");
+            var colonists = await context.CallGameToolAsync($"debug_actions_pawn.list_colonists_{attempt}", "rimworld/list_colonists", new
+            {
+                currentMapOnly = true
+            }, cancellationToken);
+            context.EnsureSucceeded(colonists, "Listing current-map colonists for the pawn-target debug-action scenario");
+            pawnName = JsonNodeHelpers.ReadArray(colonists.StructuredContent, "colonists")
+                .Where(colonist => !string.IsNullOrWhiteSpace(JsonNodeHelpers.ReadString(colonist, "job")))
+                .Select(colonist => JsonNodeHelpers.ReadString(colonist, "name"))
+                .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name));
+            if (pawnName != null)
+                break;
 
-        var pawnName = ResolveFirstColonistName(colonists.StructuredContent);
+            var step = await context.CallGameToolAsync($"debug_actions_pawn.step_{attempt}", "rimworld/step_game_ticks", new { ticks = 60 }, cancellationToken);
+            context.EnsureSucceeded(step, "Advancing the game until a colonist has a current job");
+        }
+
+        if (pawnName == null)
+            throw new InvalidOperationException("No current-map colonist had a current job within 600 ticks.");
 
         var toggleNode = await context.CallGameToolAsync("debug_actions_pawn.get_toggle", "rimworld/get_debug_action", new
         {
@@ -2132,15 +2162,27 @@ internal static class SmokeScenarioCatalog
             throw new InvalidOperationException("Opening the choice letter did not visibly change the RimWorld window stack.");
         }
 
-        var openedLetterWindowType = JsonNodeHelpers.ReadString(openLetter.StructuredContent, "stateAfter", "uiState", "FocusedWindowType");
-        if (!string.IsNullOrWhiteSpace(openedLetterWindowType))
+        // Answer the letter with Reject. Closing only its window keeps the letter, which then opens itself again, and
+        // its dialog ignores cancel input, so every later UI scenario would find it in the way.
+        var letterLayout = await context.CallGameToolAsync("semantic.choice_letter_layout", "rimworld/get_ui_layout", new { timeoutMs = 3000 }, cancellationToken);
+        context.EnsureSucceeded(letterLayout, $"Capturing the layout of choice letter '{choiceLetterLabel}'");
+        var rejectTargetId = JsonNodeHelpers.ReadArray(letterLayout.StructuredContent, "surfaces")
+            .SelectMany(surface => JsonNodeHelpers.ReadArray(surface, "elements"))
+            .Where(element => JsonNodeHelpers.ReadBoolean(element, "actionable") == true
+                && string.Equals(JsonNodeHelpers.ReadString(element, "label"), "Reject", StringComparison.Ordinal))
+            .Select(element => JsonNodeHelpers.ReadString(element, "targetId"))
+            .FirstOrDefault(targetId => !string.IsNullOrWhiteSpace(targetId))
+            ?? throw new InvalidOperationException($"Choice letter '{choiceLetterLabel}' shows no Reject option.");
+        var rejectLetter = await context.CallGameToolAsync("semantic.reject_choice_letter", "rimworld/click_ui_target", new
         {
-            var closeLetterWindow = await context.CallGameToolAsync("semantic.close_choice_letter_window", "rimworld/close_window", new
-            {
-                windowType = openedLetterWindowType
-            }, cancellationToken);
-            context.EnsureSucceeded(closeLetterWindow, $"Closing the opened choice letter window '{openedLetterWindowType}'");
-        }
+            targetId = rejectTargetId
+        }, cancellationToken);
+        context.EnsureSucceeded(rejectLetter, $"Rejecting choice letter '{choiceLetterLabel}'");
+
+        var lettersAfterReject = await context.CallGameToolAsync("semantic.list_letters_after_reject", "rimworld/list_letters", new { limit = 40 }, cancellationToken);
+        context.EnsureSucceeded(lettersAfterReject, "Listing letters after rejecting the choice letter");
+        if (ReadIdSet(lettersAfterReject, "letters").Contains(choiceLetterId))
+            throw new InvalidOperationException($"Rejecting choice letter '{choiceLetterLabel}' did not remove it from the letter stack.");
 
         await EnsureNoDialogWindowsAsync(context, "semantic.after_open_letter", cancellationToken);
 
@@ -5339,23 +5381,56 @@ internal static class SmokeScenarioCatalog
         bool requireDirectExecutableOption = false)
     {
         var attempt = 0;
-        foreach (var candidateCell in BuildNearbyCells(pawnPosition.X, pawnPosition.Z))
+        async Task<(ToolInvocationResult Result, int DirectOptionIndex)?> TryOpenAsync((int X, int Z) cell)
         {
             attempt++;
             var result = await context.CallGameToolAsync($"{stepPrefix}.open_context_menu_{attempt}", "rimworld/open_context_menu", new
             {
-                x = candidateCell.X,
-                z = candidateCell.Z,
+                x = cell.X,
+                z = cell.Z,
                 mode = "vanilla"
             }, cancellationToken);
             context.EnsureSucceeded(result, $"Opening a vanilla context menu near colonist '{pawnName}'");
 
             if (JsonNodeHelpers.ReadInt32(result.StructuredContent, "optionCount").GetValueOrDefault() <= 0)
-                continue;
+                return null;
 
             var directOptionIndex = ResolveDirectExecutableOptionIndex(result.StructuredContent);
-            if (!requireDirectExecutableOption || directOptionIndex > 0)
-                return (result, candidateCell, directOptionIndex);
+            return !requireDirectExecutableOption || directOptionIndex > 0 ? (result, directOptionIndex) : null;
+        }
+
+        foreach (var candidateCell in BuildNearbyCells(pawnPosition.X, pawnPosition.Z))
+        {
+            if (await TryOpenAsync(candidateCell) is { } opened)
+                return (opened.Result, candidateCell, opened.DirectOptionIndex);
+        }
+
+        // A colonist gets a context menu only where something lies next to it, which depends on the colony and on where
+        // the colonist has wandered. A packaged survival meal on a walkable cell always offers Consume.
+        foreach (var candidateCell in BuildNearbyCells(pawnPosition.X, pawnPosition.Z))
+        {
+            var cellInfo = await context.CallGameToolAsync($"{stepPrefix}.meal_cell_info_{candidateCell.X}_{candidateCell.Z}", "rimworld/get_cell_info", new
+            {
+                x = candidateCell.X,
+                z = candidateCell.Z
+            }, cancellationToken);
+            context.EnsureSucceeded(cellInfo, $"Reading cell ({candidateCell.X}, {candidateCell.Z}) for a context-menu meal");
+            if (JsonNodeHelpers.ReadBoolean(cellInfo.StructuredContent, "cell", "walkable") != true)
+                continue;
+
+            var spawnMeal = await context.CallGameToolAsync($"{stepPrefix}.spawn_meal", "rimworld/spawn_thing", new
+            {
+                defName = "MealSurvivalPack",
+                x = candidateCell.X,
+                z = candidateCell.Z,
+                stackCount = 1
+            }, cancellationToken);
+            context.EnsureSucceeded(spawnMeal, $"Spawning a packaged survival meal at ({candidateCell.X}, {candidateCell.Z}) for a context menu");
+            context.Note($"No cell next to colonist '{pawnName}' offered a context menu, so the harness placed a packaged survival meal at ({candidateCell.X}, {candidateCell.Z}).");
+
+            if (await TryOpenAsync(candidateCell) is { } opened)
+                return (opened.Result, candidateCell, opened.DirectOptionIndex);
+            break;
         }
 
         if (requireDirectExecutableOption)
@@ -5481,6 +5556,19 @@ internal static class SmokeScenarioCatalog
 
     private static async Task RunMissingMapTargetAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
     {
+        await EnsureDebugGameEntrySceneAsync(context, "missing_map_target.entry", cancellationToken);
+
+        var withoutMap = await context.CallGameToolAsync("missing_map_target.lookup_without_map", "rimworld/get_map_target_info", new
+        {
+            thingId = "RimBridgeLiveSmokeMissingThing_0"
+        }, cancellationToken);
+        await AssertNoOpenAttentionAsync(context, "missing_map_target.attention_without_map", "Looking up a thing without a current map", cancellationToken);
+        if (withoutMap.Success)
+            throw new InvalidOperationException("Looking up a thing without a current map must fail.");
+        var withoutMapCode = JsonNodeHelpers.ReadString(withoutMap.StructuredContent, "operation", "Error", "Code");
+        if (!string.Equals(withoutMapCode, "capability.no_current_map", StringComparison.Ordinal))
+            throw new InvalidOperationException($"The lookup without a current map must fail with capability.no_current_map, not '{withoutMapCode}'. {withoutMap.Message}");
+
         await context.EnsurePlayableGameAsync(cancellationToken);
         await context.WaitForLongEventIdleAsync("missing_map_target.wait_for_long_event_idle", cancellationToken);
 
@@ -5712,6 +5800,318 @@ internal static class SmokeScenarioCatalog
 
         if (await ReadUltraSpeedBoostAsync(context, "ultrafast_boost.read_after_play", cancellationToken))
             throw new InvalidOperationException("Ultrafast playback must restore the ultrafast speed boost value it found.");
+    }
+
+    private static async Task RunPawnAndPowerDetailsAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("pawn_power.wait_for_long_event_idle", cancellationToken);
+
+        var colonists = await context.CallGameToolAsync("pawn_power.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
+        context.EnsureSucceeded(colonists, "Listing current-map colonists");
+        var colonistNodes = JsonNodeHelpers.ReadArray(colonists.StructuredContent, "colonists");
+        if (colonistNodes.Count == 0)
+            throw new InvalidOperationException("The debug game must have at least one colonist.");
+
+        foreach (var colonist in colonistNodes)
+        {
+            var pawnId = ReadRequiredString(colonist, "pawnId");
+            var details = await context.CallGameToolAsync($"pawn_power.details_{pawnId}", "rimworld/get_pawn_details", new { pawnId }, cancellationToken);
+            context.EnsureSucceeded(details, $"Reading the details of pawn '{pawnId}'");
+            var skills = JsonNodeHelpers.ReadArray(details.StructuredContent, "skills");
+            if (skills.Count == 0 || JsonNodeHelpers.ReadArray(details.StructuredContent, "needs").Count == 0)
+                throw new InvalidOperationException($"Colonist '{pawnId}' must report skills and needs.");
+
+            foreach (var skill in skills)
+            {
+                var levelInt = JsonNodeHelpers.ReadInt32(skill, "levelInt") ?? throw new InvalidOperationException($"A skill of '{pawnId}' has no levelInt.");
+                var aptitude = JsonNodeHelpers.ReadInt32(skill, "aptitude") ?? 0;
+                var expected = JsonNodeHelpers.ReadBoolean(skill, "totallyDisabled") == true ? 0 : Math.Clamp(levelInt + aptitude, 0, 20);
+                if (JsonNodeHelpers.ReadInt32(skill, "level") != expected)
+                    throw new InvalidOperationException($"Skill '{JsonNodeHelpers.ReadString(skill, "defName")}' of '{pawnId}' must have level {expected}: {skill?.ToJsonString()}");
+            }
+        }
+
+        var firstId = ReadRequiredString(colonistNodes[0], "pawnId");
+        var byName = await context.CallGameToolAsync("pawn_power.details_by_name", "rimworld/get_pawn_details", new { pawnName = ReadRequiredString(colonistNodes[0], "name") }, cancellationToken);
+        context.EnsureSucceeded(byName, "Reading pawn details by name");
+        if (!string.Equals(JsonNodeHelpers.ReadString(byName.StructuredContent, "pawn", "pawnId"), firstId, StringComparison.Ordinal))
+            throw new InvalidOperationException($"Reading pawn details by name must return pawn '{firstId}'.");
+
+        var missing = await context.CallGameToolAsync("pawn_power.details_missing", "rimworld/get_pawn_details", new { pawnId = "RimBridgeLiveSmokeMissingPawn_0" }, cancellationToken);
+        await AssertNoOpenAttentionAsync(context, "pawn_power.attention_missing", "Reading an unknown pawn", cancellationToken);
+        var missingCode = JsonNodeHelpers.ReadString(missing.StructuredContent, "operation", "Error", "Code");
+        if (missing.Success || !string.Equals(missingCode, "capability.target_unresolved", StringComparison.Ordinal))
+            throw new InvalidOperationException($"Reading an unknown pawn must fail with capability.target_unresolved, not '{missingCode}'. {missing.Message}");
+
+        var designatorState = await context.CallGameToolAsync("pawn_power.get_designator_state", "rimworld/get_designator_state", new { }, cancellationToken);
+        context.EnsureSucceeded(designatorState, "Reading the architect state");
+        var originalGodMode = JsonNodeHelpers.ReadBoolean(designatorState.StructuredContent, "godMode") == true;
+        try
+        {
+            var categories = await context.CallGameToolAsync("pawn_power.list_categories", "rimworld/list_architect_categories", new { includeHidden = false, includeEmpty = false }, cancellationToken);
+            context.EnsureSucceeded(categories, "Listing architect categories");
+            var designators = await context.CallGameToolAsync("pawn_power.list_designators", "rimworld/list_architect_designators", new
+            {
+                categoryId = ResolveArchitectCategoryId(JsonNodeHelpers.ReadArray(categories.StructuredContent, "categories"), "Power"),
+                includeHidden = false
+            }, cancellationToken);
+            context.EnsureSucceeded(designators, "Listing power designators");
+            var batteryDesignatorId = ResolveArchitectBuildDesignatorId(JsonNodeHelpers.ReadArray(designators.StructuredContent, "designators"), "Battery");
+
+            await EnsureGodModeAsync(context, "pawn_power.enable_god_mode", true, cancellationToken);
+
+            // The second battery goes east of the first. Adjacent batteries transmit power, so both join one net.
+            async Task<bool> BothBatteriesFitAsync(SmokeScenarioContext probeContext, int x, int z, int width, int height, CancellationToken token)
+            {
+                foreach (var dx in new[] { 0, 1 })
+                {
+                    var dryRun = await probeContext.CallGameToolAsync($"pawn_power.dry_run_{x + dx}_{z}", "rimworld/apply_architect_designator", new
+                    {
+                        designatorId = batteryDesignatorId,
+                        x = x + dx,
+                        z,
+                        dryRun = true,
+                        keepSelected = false
+                    }, token);
+                    if (!dryRun.Success)
+                        return false;
+                }
+
+                return true;
+            }
+
+            var cell = await FindAcceptedArchitectPlacementCellAsync(context, "pawn_power.find_cell", batteryDesignatorId, colonists.StructuredContent,
+                new HashSet<string>(StringComparer.Ordinal), cancellationToken, preflightAsync: BothBatteriesFitAsync);
+            foreach (var dx in new[] { 0, 1 })
+            {
+                var placement = await context.CallGameToolAsync($"pawn_power.place_battery_{dx}", "rimworld/apply_architect_designator", new
+                {
+                    designatorId = batteryDesignatorId,
+                    x = cell.X + dx,
+                    z = cell.Z,
+                    keepSelected = false
+                }, cancellationToken);
+                context.EnsureSucceeded(placement, $"Placing a battery at ({cell.X + dx}, {cell.Z}) with god mode");
+            }
+
+            var allNets = await context.CallGameToolAsync("pawn_power.list_nets", "rimworld/list_power_nets", new { }, cancellationToken);
+            context.EnsureSucceeded(allNets, "Listing power nets");
+            var battery = JsonNodeHelpers.ReadArray(allNets.StructuredContent, "nets")
+                .SelectMany(net => JsonNodeHelpers.ReadArray(net, "buildings"))
+                .FirstOrDefault(building => JsonNodeHelpers.ReadInt32(building, "position", "x") == cell.X
+                    && JsonNodeHelpers.ReadInt32(building, "position", "z") == cell.Z
+                    && string.Equals(JsonNodeHelpers.ReadString(building, "defName"), "Battery", StringComparison.Ordinal))
+                ?? throw new InvalidOperationException($"No power net lists the battery at ({cell.X}, {cell.Z}).");
+
+            var batteryNet = await context.CallGameToolAsync("pawn_power.battery_net", "rimworld/list_power_nets", new { thingId = ReadRequiredString(battery, "thingId") }, cancellationToken);
+            context.EnsureSucceeded(batteryNet, "Listing the battery's power net");
+            var nets = JsonNodeHelpers.ReadArray(batteryNet.StructuredContent, "nets");
+            var batteries = nets.Count == 1
+                ? JsonNodeHelpers.ReadArray(nets[0], "buildings").Count(building => string.Equals(JsonNodeHelpers.ReadString(building, "role"), "battery", StringComparison.Ordinal))
+                : 0;
+            var capacity = nets.Count == 1 ? JsonNodeHelpers.ReadDouble(nets[0], "storedEnergyCapacityWd") : null;
+            if (batteries != 2 || capacity is not > 1199d)
+                throw new InvalidOperationException($"The battery's net must hold both batteries with a capacity of 1200 Wd: {batteryNet.StructuredContent?.ToJsonString()}");
+        }
+        finally
+        {
+            await EnsureGodModeAsync(context, "pawn_power.restore_god_mode", originalGodMode, cancellationToken);
+        }
+    }
+
+    private static async Task RunRepeatedRowClickAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("repeated_row.wait_for_long_event_idle", cancellationToken);
+
+        var designatorState = await context.CallGameToolAsync("repeated_row.get_designator_state", "rimworld/get_designator_state", new { }, cancellationToken);
+        context.EnsureSucceeded(designatorState, "Reading the architect state");
+        var originalGodMode = JsonNodeHelpers.ReadBoolean(designatorState.StructuredContent, "godMode") == true;
+
+        Exception? scenarioError = null;
+        try
+        {
+            var categories = await context.CallGameToolAsync("repeated_row.list_categories", "rimworld/list_architect_categories", new
+            {
+                includeHidden = false,
+                includeEmpty = false
+            }, cancellationToken);
+            context.EnsureSucceeded(categories, "Listing architect categories");
+            var productionCategoryId = ResolveArchitectCategoryId(JsonNodeHelpers.ReadArray(categories.StructuredContent, "categories"), "Production");
+
+            var designators = await context.CallGameToolAsync("repeated_row.list_designators", "rimworld/list_architect_designators", new
+            {
+                categoryId = productionCategoryId,
+                includeHidden = false
+            }, cancellationToken);
+            context.EnsureSucceeded(designators, "Listing production designators");
+            var spotDesignatorId = ResolveArchitectBuildDesignatorId(JsonNodeHelpers.ReadArray(designators.StructuredContent, "designators"), "CraftingSpot");
+
+            var colonists = await context.CallGameToolAsync("repeated_row.list_colonists", "rimworld/list_colonists", new
+            {
+                currentMapOnly = true
+            }, cancellationToken);
+            context.EnsureSucceeded(colonists, "Listing current-map colonists for the crafting spot placement");
+
+            await EnsureGodModeAsync(context, "repeated_row.enable_god_mode", true, cancellationToken);
+            var cell = await FindAcceptedArchitectPlacementCellAsync(
+                context,
+                "repeated_row.find_cell",
+                spotDesignatorId,
+                colonists.StructuredContent,
+                new HashSet<string>(StringComparer.Ordinal),
+                cancellationToken);
+            var placement = await context.CallGameToolAsync("repeated_row.place_spot", "rimworld/apply_architect_designator", new
+            {
+                designatorId = spotDesignatorId,
+                x = cell.X,
+                z = cell.Z,
+                keepSelected = false
+            }, cancellationToken);
+            context.EnsureSucceeded(placement, "Placing a crafting spot with god mode");
+
+            // Repeated clicks on a cell cycle through its things, as for a player. An item can share the cell.
+            var spotSelected = false;
+            for (var attempt = 1; attempt <= 4 && !spotSelected; attempt++)
+            {
+                var select = await context.CallGameToolAsync($"repeated_row.select_spot_{attempt}", "rimworld/click_cell", new { x = cell.X, z = cell.Z, button = "left" }, cancellationToken);
+                context.EnsureSucceeded(select, "Selecting the crafting spot");
+                spotSelected = JsonNodeHelpers.ReadArray(select.StructuredContent, "selectionAfter", "selectedObjects")
+                    .Any(selected => string.Equals(JsonNodeHelpers.ReadString(selected, "details", "defName"), "CraftingSpot", StringComparison.Ordinal));
+            }
+
+            if (!spotSelected)
+                throw new InvalidOperationException($"Clicking cell ({cell.X}, {cell.Z}) did not select the crafting spot.");
+            var openBills = await context.CallGameToolAsync("repeated_row.open_bills", "rimworld/open_inspect_tab", new { inspectTabId = "Bills" }, cancellationToken);
+            context.EnsureSucceeded(openBills, "Opening the crafting spot's Bills tab");
+
+            for (var bill = 0; bill < 2; bill++)
+            {
+                var layout = await CaptureBillsLayoutAsync(context, $"repeated_row.layout_before_bill_{bill + 1}", cancellationToken);
+                var addBill = await context.CallGameToolAsync($"repeated_row.click_add_bill_{bill + 1}", "rimworld/click_ui_target", new
+                {
+                    targetId = ReadRequiredString(FindUiElementByLabel(layout.Surface, "Add bill"), "targetId")
+                }, cancellationToken);
+                context.EnsureSucceeded(addBill, "Opening the Add bill menu");
+
+                var menu = await context.CallGameToolAsync($"repeated_row.read_bill_menu_{bill + 1}", "rimworld/get_context_menu_options", new { }, cancellationToken);
+                context.EnsureSucceeded(menu, "Reading the Add bill menu");
+                var recipes = JsonNodeHelpers.ReadArray(menu.StructuredContent, "options")
+                    .Where(option => JsonNodeHelpers.ReadBoolean(option, "disabled") != true)
+                    .ToList();
+                if (recipes.Count < 2)
+                    throw new InvalidOperationException("The crafting spot must offer at least two enabled recipes.");
+
+                var execute = await context.CallGameToolAsync($"repeated_row.add_bill_{bill + 1}", "rimworld/execute_context_menu_option", new
+                {
+                    optionIndex = JsonNodeHelpers.ReadInt32(recipes[bill], "index")
+                }, cancellationToken);
+                context.EnsureSucceeded(execute, "Adding a bill from the Add bill menu");
+            }
+
+            var withTwoBills = await CaptureBillsLayoutAsync(context, "repeated_row.layout_two_bills", cancellationToken);
+            if (withTwoBills.Rows.Count != 2)
+                throw new InvalidOperationException($"The Bills tab must show two bills, but it shows {withTwoBills.Rows.Count}.");
+            var first = withTwoBills.Rows[0];
+            var second = withTwoBills.Rows[1];
+            if (string.Equals(first.Label, second.Label, StringComparison.Ordinal))
+                throw new InvalidOperationException($"The two bills must have different labels, but both are '{first.Label}'.");
+
+            var deleteSecond = await context.CallGameToolAsync("repeated_row.delete_second_bill", "rimworld/click_ui_target", new
+            {
+                targetId = second.DeleteTargetId
+            }, cancellationToken);
+            context.EnsureSucceeded(deleteSecond, $"Clicking the delete button of bill '{second.Label}'");
+
+            var afterDelete = await CaptureBillsLayoutAsync(context, "repeated_row.layout_after_delete", cancellationToken);
+            var remaining = afterDelete.Rows.Select(row => row.Label).ToList();
+            if (remaining.Count != 1 || !string.Equals(remaining[0], first.Label, StringComparison.Ordinal))
+                throw new InvalidOperationException(
+                    $"Deleting bill '{second.Label}' must leave only '{first.Label}', but the Bills tab shows [{string.Join(", ", remaining)}].");
+
+            var deleteFirst = await context.CallGameToolAsync("repeated_row.delete_first_bill", "rimworld/click_ui_target", new
+            {
+                targetId = afterDelete.Rows[0].DeleteTargetId
+            }, cancellationToken);
+            context.EnsureSucceeded(deleteFirst, $"Deleting the remaining bill '{first.Label}'");
+
+            context.SetSummaryValue("craftingSpotCell", $"{cell.X},{cell.Z}");
+            context.SetSummaryValue("bills", $"{first.Label}; {second.Label}");
+        }
+        catch (Exception ex)
+        {
+            scenarioError = ex;
+            throw;
+        }
+        finally
+        {
+            try
+            {
+                var clear = await context.CallGameToolAsync("repeated_row.clear_selection", "rimworld/clear_selection", new { }, cancellationToken);
+                context.EnsureSucceeded(clear, "Clearing the selection after the repeated-row check");
+                await EnsureGodModeAsync(context, "repeated_row.restore_god_mode", originalGodMode, cancellationToken);
+            }
+            catch (Exception restoreError)
+            {
+                if (scenarioError is null)
+                    throw;
+
+                context.Note($"Failed to clean up after the repeated-row scenario: {restoreError.Message}");
+            }
+        }
+    }
+
+    private sealed record BillRow(string Label, string DeleteTargetId);
+
+    private sealed record BillsLayout(JsonNode? Surface, List<BillRow> Rows);
+
+    // Reads the open Bills tab: the surface that holds the Add bill button, and one row per bill group with the bill
+    // label and its delete button, the rightmost icon button on the group's top line.
+    private static async Task<BillsLayout> CaptureBillsLayoutAsync(SmokeScenarioContext context, string stepName, CancellationToken cancellationToken)
+    {
+        var layout = await context.CallGameToolAsync(stepName, "rimworld/get_ui_layout", new { timeoutMs = 3000 }, cancellationToken);
+        context.EnsureSucceeded(layout, "Capturing the Bills tab layout");
+
+        var surface = JsonNodeHelpers.ReadArray(layout.StructuredContent, "surfaces")
+            .FirstOrDefault(candidate => JsonNodeHelpers.ReadArray(candidate, "elements")
+                .Any(element => string.Equals(JsonNodeHelpers.ReadString(element, "label"), "Add bill", StringComparison.Ordinal)))
+            ?? throw new InvalidOperationException("No UI surface shows the Add bill button.");
+
+        var rows = new List<BillRow>();
+        var elements = JsonNodeHelpers.ReadArray(surface, "elements");
+        var scrollIndex = elements.FindIndex(element => string.Equals(JsonNodeHelpers.ReadString(element, "kind"), "scroll_view", StringComparison.Ordinal));
+        if (scrollIndex < 0)
+            throw new InvalidOperationException("The Bills tab layout has no bill list scroll view.");
+
+        for (var i = scrollIndex + 1; i < elements.Count; i++)
+        {
+            if (!string.Equals(JsonNodeHelpers.ReadString(elements[i], "kind"), "group", StringComparison.Ordinal))
+                continue;
+
+            var top = JsonNodeHelpers.ReadDouble(elements[i], "screenRect", "y");
+            var end = elements.FindIndex(i + 1, element => string.Equals(JsonNodeHelpers.ReadString(element, "kind"), "group", StringComparison.Ordinal));
+            var members = elements.Skip(i + 1).Take((end < 0 ? elements.Count : end) - i - 1).ToList();
+            var label = members.FirstOrDefault(element => string.Equals(JsonNodeHelpers.ReadString(element, "kind"), "label", StringComparison.Ordinal));
+            var delete = members
+                .Where(element => string.Equals(JsonNodeHelpers.ReadString(element, "kind"), "icon_button", StringComparison.Ordinal)
+                    && Math.Abs((JsonNodeHelpers.ReadDouble(element, "screenRect", "y") ?? double.NaN) - (top ?? double.NaN)) < 0.5)
+                .OrderByDescending(element => JsonNodeHelpers.ReadDouble(element, "screenRect", "x"))
+                .FirstOrDefault();
+            if (label == null || delete == null)
+                throw new InvalidOperationException("A bill row in the Bills tab layout has no label or no delete button.");
+
+            rows.Add(new BillRow(ReadRequiredString(label, "label"), ReadRequiredString(delete, "targetId")));
+        }
+
+        return new BillsLayout(surface, rows);
+    }
+
+    private static JsonNode? FindUiElementByLabel(JsonNode? surface, string label)
+    {
+        return JsonNodeHelpers.ReadArray(surface, "elements")
+            .FirstOrDefault(element => string.Equals(JsonNodeHelpers.ReadString(element, "label"), label, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"Could not find a UI layout element labelled '{label}'.");
     }
 
     private static async Task RunWorldMainTabAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
