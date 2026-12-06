@@ -77,6 +77,11 @@ internal sealed class ArchitectCapabilityModule
         return RimWorldArchitect.ListPlansResponse(includeCells);
     }
 
+    public object GetMapSummary()
+    {
+        return RimWorldMapSummary.GetMapSummaryResponse();
+    }
+
     public object GetCellInfo(int x, int z)
     {
         return RimWorldArchitect.GetCellInfoResponse(x, z);
@@ -85,6 +90,11 @@ internal sealed class ArchitectCapabilityModule
     public object ListPowerNets(string thingId = null, bool includeTransmitters = false)
     {
         return RimWorldPowerNets.ListPowerNetsResponse(thingId, includeTransmitters);
+    }
+
+    public object ListBuildings(string defName = null, string category = null, bool playerOnly = false, int offset = 0)
+    {
+        return RimWorldBuildings.ListBuildingsResponse(defName, category, playerOnly, offset);
     }
 
     public object GetCellsInfo(int x, int z, int width = 1, int height = 1, int offset = 0)

@@ -147,7 +147,20 @@ internal sealed class BuiltInCapabilityModuleProvider : IRimBridgeCapabilityProv
             return Enum.ToObject(nonNullableType, value);
         }
 
-        return Convert.ChangeType(value, nonNullableType, CultureInfo.InvariantCulture);
+        if (value is IConvertible && IsConvertibleTarget(nonNullableType))
+            return Convert.ChangeType(value, nonNullableType, CultureInfo.InvariantCulture);
+
+        // Arrays, typed lists, sets, typed dictionaries and request classes arrive as JSON lists and objects.
+        return JToken.FromObject(value).ToObject(nonNullableType);
+    }
+
+    private static bool IsConvertibleTarget(Type type)
+    {
+        return type.IsPrimitive
+            || type == typeof(string)
+            || type == typeof(decimal)
+            || type == typeof(DateTime)
+            || type == typeof(object);
     }
 
     private static bool TryConvertStructuredArgument(object value, Type targetType, out object converted)
@@ -317,6 +330,8 @@ internal sealed class BuiltInCapabilityModuleProvider : IRimBridgeCapabilityProv
             "rimworld/set_text_field" => CapabilityExecutionKind.BackgroundObserved,
             "rimworld/press_key" => CapabilityExecutionKind.BackgroundObserved,
             "rimworld/scroll_ui_target" => CapabilityExecutionKind.BackgroundObserved,
+            "rimworld/set_slider_value" => CapabilityExecutionKind.BackgroundObserved,
+            "rimworld/click_ui_point" => CapabilityExecutionKind.BackgroundObserved,
             "rimworld/set_hover_target" => CapabilityExecutionKind.BackgroundObserved,
             "rimworld/clear_hover_target" => CapabilityExecutionKind.BackgroundObserved,
             "rimworld/open_context_menu" => CapabilityExecutionKind.BackgroundObserved,

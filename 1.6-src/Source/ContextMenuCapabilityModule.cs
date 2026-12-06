@@ -272,6 +272,8 @@ internal sealed class ContextMenuCapabilityModule
     {
         if (Find.WindowStack.FloatMenu != null)
             Find.WindowStack.TryRemove(Find.WindowStack.FloatMenu, doCloseSound: false);
+        if (RimBridgeContextMenus.Current?.Grid != null)
+            Find.WindowStack.TryRemove(RimBridgeContextMenus.Current.Grid, doCloseSound: false);
 
         RimBridgeContextMenus.Clear();
         return new { success = true };
@@ -311,6 +313,8 @@ internal sealed class ContextMenuCapabilityModule
         {
             if (Current.Game == null)
                 return new PreparedMapClick { Success = false, Failure = new { success = false, message = "No game is currently loaded." } };
+            if (RimWorldState.WorldViewOpen)
+                return new PreparedMapClick { Success = false, Failure = new { success = false, message = RimWorldState.WorldViewOpenMessage } };
 
             var selectedPawns = Find.Selector.SelectedPawns.ToList();
             if (requireSelectedPawns && selectedPawns.Count == 0)
@@ -335,6 +339,8 @@ internal sealed class ContextMenuCapabilityModule
         {
             if (Current.Game == null)
                 return new PreparedMapClick { Success = false, Failure = new { success = false, message = "No game is currently loaded." } };
+            if (RimWorldState.WorldViewOpen)
+                return new PreparedMapClick { Success = false, Failure = new { success = false, message = RimWorldState.WorldViewOpenMessage } };
 
             var map = RimWorldState.CurrentMapOrThrow();
             if (!TryResolveMapCell(map, x, z, out var target, out var failure))
@@ -350,6 +356,8 @@ internal sealed class ContextMenuCapabilityModule
         {
             if (Current.Game == null)
                 return new PreparedMapDrag { Success = false, Failure = new { success = false, message = "No game is currently loaded." } };
+            if (RimWorldState.WorldViewOpen)
+                return new PreparedMapDrag { Success = false, Failure = new { success = false, message = RimWorldState.WorldViewOpenMessage } };
 
             var map = RimWorldState.CurrentMapOrThrow();
             if (!TryResolveMapCell(map, fromX, fromZ, out var startTarget, out var failure))
@@ -514,7 +522,7 @@ internal sealed class ContextMenuCapabilityModule
         return true;
     }
 
-    private static bool TryParseMouseButton(string button, out int parsedButton, out string normalizedButton)
+    internal static bool TryParseMouseButton(string button, out int parsedButton, out string normalizedButton)
     {
         normalizedButton = (button ?? "right").Trim().ToLowerInvariant();
         switch (normalizedButton)

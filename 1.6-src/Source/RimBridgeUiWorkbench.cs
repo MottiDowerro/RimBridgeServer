@@ -93,6 +93,12 @@ internal sealed class UiLayoutElementSnapshot
 
     public string ValueText { get; set; }
 
+    public float? Minimum { get; set; }
+
+    public float? Maximum { get; set; }
+
+    public string Icon { get; set; }
+
     public bool Actionable { get; set; }
 
     public bool ClipCapable { get; set; } = true;
@@ -112,7 +118,7 @@ internal sealed class UiLayoutElementSnapshot
     public UiLayoutScrollSnapshot Scroll { get; set; }
 }
 
-internal static class RimBridgeUiWorkbench
+internal static partial class RimBridgeUiWorkbench
 {
     private enum ClickPhase
     {
@@ -164,6 +170,10 @@ internal static class RimBridgeUiWorkbench
         public int PhaseInjectedFrame { get; set; } = -1;
 
         public string Message { get; set; } = string.Empty;
+
+        public int Button { get; set; }
+
+        public EventModifiers Modifiers { get; set; }
     }
 
     private sealed class ScrollRequest
@@ -366,7 +376,19 @@ internal static class RimBridgeUiWorkbench
 
         public Stack<string> ContainerTargetIds { get; } = new();
 
+        // One entry for each open group, scroll view or listing: true when it pushed a container id. The End calls pop
+        // the same entries, so the depth stays the same between a layout capture and a later click.
+        public Stack<bool> ContainerFrames { get; } = new();
+
         public RegisteredElementFingerprint LastRegisteredElement { get; set; }
+
+        public Event SurfaceEventPrevious { get; set; }
+
+        public Event SurfaceEventInjected { get; set; }
+
+        public int SurfaceEventPointerToken { get; set; }
+
+        public object SurfaceEventPhysMouse { get; set; }
     }
 
     private sealed class ActiveInteractionContext
@@ -397,6 +419,12 @@ internal static class RimBridgeUiWorkbench
         public bool RegisteredActiveInteraction { get; set; }
 
         public UiRectSnapshot InteractionRect { get; set; }
+
+        public bool ActivatedHere { get; set; }
+
+        public Event InjectedEvent { get; set; }
+
+        public object PhysMouse { get; set; }
     }
 
     private static readonly object Sync = new();
@@ -410,9 +438,13 @@ internal static class RimBridgeUiWorkbench
     private static bool _focusNextTextField;
     private static HoverRequest _hoveredElement;
     private static ActiveInteractionContext _activeInteraction;
+    // The click event of a control that just activated. It stays the current event until the next tracked widget call,
+    // so the code after the control sees the click's button and modifiers, as with a real click.
+    private static UiPatchControlState _lingeringClick;
     private static int _nextCaptureId = 1;
     private const int MaxRetainedCaptures = 8;
     internal const string SelectionGizmosSurfaceId = "selection-gizmos";
+    internal const string TilePickerSurfaceId = "tile-picker";
 
     public static object GetUiLayoutResponse(string surfaceId = null, int timeoutMs = 2000, bool includeOffscreen = false, int offset = 0)
     {
@@ -446,15 +478,20 @@ internal static class RimBridgeUiWorkbench
         return DescribeLayout(snapshot, includeOffscreen, offset);
     }
 
-    public static object ClickUiTargetResponse(string targetId, int timeoutMs = 2000)
+    public static object ClickUiTargetResponse(string targetId, int timeoutMs = 2000, string button = "left", string modifiers = null)
     {
         timeoutMs = timeoutMs <= 0 ? 2000 : timeoutMs;
+        if (!ContextMenuCapabilityModule.TryParseMouseButton(string.IsNullOrWhiteSpace(button) ? "left" : button, out var parsedButton, out _))
+            return new { success = false, command = "click_ui_target", changed = false, message = $"Unknown mouse button '{button}'. Use left, right or middle.", targetId };
+        if (!ContextMenuCapabilityModule.TryParseModifiers(modifiers, out var parsedModifiers, out _, out var modifierError))
+            return new { success = false, command = "click_ui_target", changed = false, message = modifierError, targetId };
+
         var before = RimBridgeMainThread.Invoke(RimWorldInput.GetUiState, timeoutMs: 5000);
 
         ClickRequest request;
         try
         {
-            request = RimBridgeMainThread.Invoke(() => QueueClick(targetId), timeoutMs: 5000);
+            request = RimBridgeMainThread.Invoke(() => QueueClick(targetId, parsedButton, parsedModifiers), timeoutMs: 5000);
         }
         catch (Exception ex)
         {
@@ -605,8 +642,9 @@ internal static class RimBridgeUiWorkbench
             if (element == null || !string.Equals(element.Kind, "text_field", StringComparison.Ordinal))
                 throw new InvalidOperationException($"UI layout target '{targetId}' is not a text_field target; rimworld/set_text_field only drives text fields.");
             if (!string.Equals(element.Source, "widgets.text_field", StringComparison.Ordinal)
-                && !string.Equals(element.Source, "gui.text_field", StringComparison.Ordinal))
-                throw new InvalidOperationException($"UI layout target '{targetId}' is reported by {element.Source}, which rimworld/set_text_field cannot drive. A single-line labelled entry also reports its input box as a widgets.text_field element; target that one. Multi-line text areas are not supported.");
+                && !string.Equals(element.Source, "gui.text_field", StringComparison.Ordinal)
+                && !string.Equals(element.Source, TextAreaSource, StringComparison.Ordinal))
+                throw new InvalidOperationException($"UI layout target '{targetId}' is reported by {element.Source}, which rimworld/set_text_field cannot drive. A single-line labelled entry also reports its input box as a widgets.text_field element. Target that one.");
 
             var request = new TextEntryRequest
             {
@@ -663,6 +701,7 @@ internal static class RimBridgeUiWorkbench
     {
         lock (Sync)
         {
+            FlushLingeringClick();
             var surface = GetCurrentSurface();
             if (surface == null || !surface.TrackingEnabled)
                 return null;
@@ -786,6 +825,34 @@ internal static class RimBridgeUiWorkbench
         }
     }
 
+    public static object CaptureInstantTextRequest()
+    {
+        lock (Sync)
+        {
+            return _pendingText?.Phase == TextEntryPhase.Instant ? _pendingText : null;
+        }
+    }
+
+    public static void CheckValidatedTextResult(object captured, string result)
+    {
+        if (captured is not TextEntryRequest request)
+            return;
+
+        lock (Sync)
+        {
+            if (!ReferenceEquals(_pendingText, request)
+                || request.Phase != TextEntryPhase.Done
+                || request.PhaseInjectedFrame != Time.frameCount
+                || string.Equals(result, request.Text, StringComparison.Ordinal))
+                return;
+
+            request.Message = $"The text field rejected the value and keeps '{result}'. It has a length limit or an input pattern.";
+            _pendingText = null;
+        }
+
+        request.Completion.TrySetResult(false);
+    }
+
     public static void EndTextField(TextFieldPatchState state, ref string result)
     {
         if (state == null)
@@ -884,13 +951,23 @@ internal static class RimBridgeUiWorkbench
         return GUIUtility.keyboardControl == request.CapturedKeyboardControl;
     }
 
-    public static void FocusPendingTextField(int controlId)
+    // Waylith's GUI ignores the control id that DoTextField gets. Its text fields take focus by GUI.ControlIdFor, a hash
+    // of the field's screen rect, unless the field has a control name. Unity uses the control id.
+    private static readonly Func<Rect, int> WaylithTextFieldId = CreateWaylithTextFieldId();
+
+    private static Func<Rect, int> CreateWaylithTextFieldId()
+    {
+        var method = AccessTools.Method(typeof(GUI), "ControlIdFor", [typeof(Rect)]);
+        return method == null || method.ReturnType != typeof(int) ? null : AccessTools.MethodDelegate<Func<Rect, int>>(method);
+    }
+
+    public static void FocusPendingTextField(int controlId, Rect position)
     {
         if (!_focusNextTextField)
             return;
 
         _focusNextTextField = false;
-        GUIUtility.keyboardControl = controlId;
+        GUIUtility.keyboardControl = WaylithTextFieldId?.Invoke(position) ?? controlId;
     }
 
     private static int NextCharDelayMs(TextEntryRequest request)
@@ -1063,9 +1140,13 @@ internal static class RimBridgeUiWorkbench
         ScrollRequest completedScroll = null;
         TextEntryRequest completedText = null;
         TextEntryRequest failedText = null;
+        SliderRequest completedSlider;
+        SurfaceEventRequest completedSurfaceEvent;
 
         lock (Sync)
         {
+            FlushLingeringClick();
+            AdvanceInputRequests(frameCount, out completedSlider, out completedSurfaceEvent);
             if (_pendingCapture != null
                 && _pendingCapture.HasCapturedSurface
                 && _pendingCapture.CapturedFrame >= 0
@@ -1163,6 +1244,8 @@ internal static class RimBridgeUiWorkbench
         completedScroll?.Completion.TrySetResult(true);
         completedText?.Completion.TrySetResult(true);
         failedText?.Completion.TrySetResult(false);
+        completedSlider?.Completion.TrySetResult(true);
+        completedSurfaceEvent?.Completion.TrySetResult(true);
     }
 
     // These surface hooks run on every GUI event. Describing a surface allocates, so skip it while no UI
@@ -1171,7 +1254,8 @@ internal static class RimBridgeUiWorkbench
     {
         lock (Sync)
         {
-            return _pendingCapture != null || _pendingClick != null || _pendingScroll != null || _hoveredElement != null || _pendingText != null;
+            return _pendingCapture != null || _pendingClick != null || _pendingScroll != null || _hoveredElement != null || _pendingText != null
+                || _pendingSlider != null || _pendingSurfaceEvent != null;
         }
     }
 
@@ -1189,6 +1273,27 @@ internal static class RimBridgeUiWorkbench
         }
 
         BeginSurface(descriptor);
+    }
+
+    // The tile picker draws its Cancel, random site and Next buttons over the world view, outside any window.
+    public static void BeginTilePickerSurface()
+    {
+        if (!HasPendingUiWork())
+        {
+            BeginSurface((SurfaceDescriptor)null);
+            return;
+        }
+
+        BeginSurface(new SurfaceDescriptor
+        {
+            SurfaceTargetId = TilePickerSurfaceId,
+            SurfaceKind = "tile_picker",
+            Type = typeof(TilePicker).FullName ?? nameof(TilePicker),
+            Label = "Tile picker",
+            SemanticKind = "tile_picker",
+            SemanticDetails = RimWorldWorld.DescribeSelection(),
+            Rect = ToSnapshot(new Rect(0f, 0f, UI.screenWidth, UI.screenHeight))
+        });
     }
 
     public static void BeginInspectTabsSurface(IInspectPane pane)
@@ -1273,7 +1378,7 @@ internal static class RimBridgeUiWorkbench
             var scroll = _pendingScroll;
             var hover = _hoveredElement;
             var text = _pendingText;
-            if (capture == null && click == null && scroll == null && hover == null && text == null)
+            if (capture == null && click == null && scroll == null && hover == null && text == null && _pendingSlider == null && _pendingSurfaceEvent == null)
             {
                 SurfaceStack.Push(null);
                 return;
@@ -1286,7 +1391,9 @@ internal static class RimBridgeUiWorkbench
             var shouldTrackForScroll = scroll != null && string.Equals(scroll.SurfaceTargetId, descriptor.SurfaceTargetId, StringComparison.Ordinal);
             var shouldTrackForHover = hover != null && string.Equals(hover.SurfaceTargetId, descriptor.SurfaceTargetId, StringComparison.Ordinal);
             var shouldTrackForText = text != null && string.Equals(text.SurfaceTargetId, descriptor.SurfaceTargetId, StringComparison.Ordinal);
-            if (!shouldCapture && !shouldTrackForClick && !shouldTrackForScroll && !shouldTrackForHover && !shouldTrackForText)
+            var shouldTrackForSlider = _pendingSlider != null && string.Equals(_pendingSlider.SurfaceTargetId, descriptor.SurfaceTargetId, StringComparison.Ordinal);
+            var shouldTrackForSurfaceEvent = ShouldTrackSurfaceEvent(descriptor.SurfaceTargetId);
+            if (!shouldCapture && !shouldTrackForClick && !shouldTrackForScroll && !shouldTrackForHover && !shouldTrackForText && !shouldTrackForSlider && !shouldTrackForSurfaceEvent)
             {
                 SurfaceStack.Push(null);
                 return;
@@ -1321,13 +1428,16 @@ internal static class RimBridgeUiWorkbench
                 capture.CapturedFrame = Time.frameCount;
             }
 
-            SurfaceStack.Push(new LiveSurfaceState
+            var state = new LiveSurfaceState
             {
                 SurfaceTargetId = descriptor.SurfaceTargetId,
                 TrackingEnabled = true,
                 CaptureSurface = captureSurface,
                 ElementIndex = captureSurface?.Elements.Count ?? 0
-            });
+            };
+            SurfaceStack.Push(state);
+            if (shouldTrackForSurfaceEvent)
+                TryInjectSurfaceEvent(state, descriptor);
         }
     }
 
@@ -1335,8 +1445,9 @@ internal static class RimBridgeUiWorkbench
     {
         lock (Sync)
         {
+            FlushLingeringClick();
             if (SurfaceStack.Count > 0)
-                SurfaceStack.Pop();
+                RestoreSurfaceEvent(SurfaceStack.Pop());
         }
     }
 
@@ -1360,10 +1471,12 @@ internal static class RimBridgeUiWorkbench
         string valueText = null,
         bool actionable = true,
         bool? checkedState = null,
-        bool? disabled = null)
+        bool? disabled = null,
+        string icon = null)
     {
         lock (Sync)
         {
+            FlushLingeringClick();
             var surface = GetCurrentSurface();
             if (surface == null || !surface.TrackingEnabled)
                 return InertControlState;
@@ -1375,7 +1488,7 @@ internal static class RimBridgeUiWorkbench
                 };
             }
 
-            RegisterElement(surface, kind, source, rect, label, valueText, actionable, checkedState, disabled);
+            RegisterElement(surface, kind, source, rect, label, valueText, actionable, checkedState, disabled, icon: icon);
             surface.CompoundDepth++;
 
             return new UiPatchControlState
@@ -1395,7 +1508,15 @@ internal static class RimBridgeUiWorkbench
 
         lock (Sync)
         {
-            RestorePatchedEvent(state);
+            if (state.ActivatedHere && state.EventOverridden)
+            {
+                FlushLingeringClick();
+                _lingeringClick = state;
+            }
+            else
+            {
+                RestorePatchedEvent(state);
+            }
 
             var surface = GetCurrentSurface();
             if (surface == null || surface.CompoundDepth <= 0)
@@ -1403,6 +1524,33 @@ internal static class RimBridgeUiWorkbench
 
             surface.CompoundDepth--;
         }
+    }
+
+    // Restores the real event after a lingering click event. If the game began a new GUI event meanwhile, the current
+    // event is no longer the injected one and stays as it is.
+    private static void FlushLingeringClick()
+    {
+        var state = _lingeringClick;
+        if (state == null)
+            return;
+
+        _lingeringClick = null;
+        if (ReferenceEquals(Event.current, state.InjectedEvent))
+        {
+            RestorePatchedEvent(state);
+            return;
+        }
+
+        if (state.TransientPointerToken != 0)
+            RimBridgeVirtualPointer.PopTransientOverride(state.TransientPointerToken);
+        if (state.RegisteredActiveInteraction)
+            _activeInteraction = null;
+        // A new GUI event reset the physical mouse already.
+        state.PhysMouse = null;
+        state.EventOverridden = false;
+        state.TransientPointerToken = 0;
+        state.PreviousEvent = null;
+        state.RegisteredActiveInteraction = false;
     }
 
     public static void RegisterPassiveElement(
@@ -1416,6 +1564,7 @@ internal static class RimBridgeUiWorkbench
     {
         lock (Sync)
         {
+            FlushLingeringClick();
             var surface = GetCurrentSurface();
             if (surface == null || !surface.TrackingEnabled)
                 return;
@@ -1430,15 +1579,19 @@ internal static class RimBridgeUiWorkbench
     {
         lock (Sync)
         {
+            FlushLingeringClick();
             var surface = GetCurrentSurface();
             if (surface == null || !surface.TrackingEnabled)
                 return;
             if (surface.CompoundDepth > 0)
+            {
+                surface.ContainerFrames.Push(false);
                 return;
+            }
 
             var captureTargetId = RegisterElement(surface, kind, source, rect, label, null, actionable: false, checkedState: null, disabled: null);
-            if (!string.IsNullOrWhiteSpace(captureTargetId))
-                surface.ContainerTargetIds.Push(captureTargetId);
+            surface.ContainerTargetIds.Push(captureTargetId);
+            surface.ContainerFrames.Push(true);
         }
     }
 
@@ -1446,11 +1599,15 @@ internal static class RimBridgeUiWorkbench
     {
         lock (Sync)
         {
+            FlushLingeringClick();
             var surface = GetCurrentSurface();
             if (surface == null || !surface.TrackingEnabled)
                 return;
             if (surface.CompoundDepth > 0)
+            {
+                surface.ContainerFrames.Push(false);
                 return;
+            }
 
             var scroll = CreateScrollSnapshot(scrollPosition, viewportRect, contentRect);
             var captureTargetId = RegisterElement(
@@ -1467,8 +1624,8 @@ internal static class RimBridgeUiWorkbench
 
             TryApplyPendingScroll(surface, viewportRect, contentRect, scroll, ref scrollPosition);
 
-            if (!string.IsNullOrWhiteSpace(captureTargetId))
-                surface.ContainerTargetIds.Push(captureTargetId);
+            surface.ContainerTargetIds.Push(captureTargetId);
+            surface.ContainerFrames.Push(true);
         }
     }
 
@@ -1476,11 +1633,13 @@ internal static class RimBridgeUiWorkbench
     {
         lock (Sync)
         {
+            FlushLingeringClick();
             var surface = GetCurrentSurface();
-            if (surface == null || surface.ContainerTargetIds.Count == 0)
+            if (surface == null || surface.ContainerFrames.Count == 0)
                 return;
 
-            surface.ContainerTargetIds.Pop();
+            if (surface.ContainerFrames.Pop() && surface.ContainerTargetIds.Count > 0)
+                surface.ContainerTargetIds.Pop();
         }
     }
 
@@ -1504,11 +1663,13 @@ internal static class RimBridgeUiWorkbench
             if (state.ShouldActivate && _pendingClick != null)
             {
                 SyntheticEvents.SetType(injectedEvent, _pendingClick.Phase == ClickPhase.MouseDown ? EventType.MouseDown : EventType.MouseUp);
-                injectedEvent.button = 0;
+                injectedEvent.button = _pendingClick.Button;
+                SyntheticEvents.SetModifiers(injectedEvent, _pendingClick.Modifiers);
                 injectedEvent.clickCount = 1;
                 _pendingClick.PhaseInjectedFrame = Time.frameCount;
             }
 
+            state.InjectedEvent = injectedEvent;
             state.PreviousEvent = currentEvent;
             state.EventOverridden = true;
             state.TransientPointerToken = RimBridgeVirtualPointer.PushTransientOverride(pointerInverted);
@@ -1520,6 +1681,7 @@ internal static class RimBridgeUiWorkbench
                 ShouldActivate = state.ShouldActivate
             };
             Event.current = injectedEvent;
+            state.PhysMouse = WaylithPhysicalMouse.MoveTo(rect.center);
 
             if (state.ShouldHover)
             {
@@ -1556,6 +1718,7 @@ internal static class RimBridgeUiWorkbench
             _pendingClick.Message = message;
             completedClick = _pendingClick;
             _pendingClick = null;
+            state.ActivatedHere = true;
         }
 
         completedClick?.Completion.TrySetResult(true);
@@ -1608,7 +1771,10 @@ internal static class RimBridgeUiWorkbench
         bool actionable,
         bool? checkedState,
         bool? disabled,
-        UiLayoutScrollSnapshot scroll = null)
+        UiLayoutScrollSnapshot scroll = null,
+        float? minimum = null,
+        float? maximum = null,
+        string icon = null)
     {
         var normalizedLabel = NormalizeText(label);
         var normalizedValueText = NormalizeText(valueText);
@@ -1661,7 +1827,10 @@ internal static class RimBridgeUiWorkbench
                     ParentTargetId = surface.ContainerTargetIds.Count == 0 ? null : surface.ContainerTargetIds.Peek(),
                     Rect = rectSnapshot,
                     ScreenRect = screenRectSnapshot,
-                    Scroll = scroll
+                    Scroll = scroll,
+                    Minimum = minimum,
+                    Maximum = maximum,
+                    Icon = icon
                 });
         }
 
@@ -1814,7 +1983,7 @@ internal static class RimBridgeUiWorkbench
         }
     }
 
-    private static ClickRequest QueueClick(string targetId)
+    private static ClickRequest QueueClick(string targetId, int button, EventModifiers modifiers)
     {
         lock (Sync)
         {
@@ -1824,6 +1993,8 @@ internal static class RimBridgeUiWorkbench
                 throw new InvalidOperationException("Cannot click a UI target while a UI target scroll is pending.");
             if (_pendingText != null)
                 throw new InvalidOperationException("Cannot click a UI target while a text entry is pending.");
+            if (_pendingSurfaceEvent != null)
+                throw new InvalidOperationException("Cannot click a UI target while a window click or key press is pending.");
 
             if (!UiLayoutTargetIds.TryParse(targetId, out var target) || target.Kind != UiLayoutTargetKind.Element)
                 throw new InvalidOperationException($"Target id '{targetId}' is not a UI element target id returned by rimworld/get_ui_layout.");
@@ -1834,6 +2005,8 @@ internal static class RimBridgeUiWorkbench
                 throw new InvalidOperationException($"UI layout target '{targetId}' is not actionable.");
             if (element.Disabled == true)
                 throw new InvalidOperationException($"UI layout target '{targetId}' is currently disabled and cannot be clicked.");
+            if (IsOutsideView(surface, element, IndexElements(surface)))
+                throw new InvalidOperationException($"UI layout target '{targetId}' lies outside its scroll view or window, so the game clips it. Scroll it into view with rimworld/scroll_ui_target and capture a fresh layout.");
 
             var request = new ClickRequest
             {
@@ -1845,7 +2018,9 @@ internal static class RimBridgeUiWorkbench
                 Label = element.Label ?? string.Empty,
                 ScreenRect = element.ScreenRect,
                 Depth = element.Depth,
-                Message = BuildClickMessage(surface, element)
+                Message = BuildClickMessage(surface, element),
+                Button = button,
+                Modifiers = modifiers
             };
             _pendingClick = request;
             return request;
@@ -2034,6 +2209,8 @@ internal static class RimBridgeUiWorkbench
             _activeInteraction = null;
 
         Event.current = state.PreviousEvent;
+        WaylithPhysicalMouse.Restore(state.PhysMouse);
+        state.PhysMouse = null;
         state.EventOverridden = false;
         state.TransientPointerToken = 0;
         state.PreviousEvent = null;
@@ -2291,6 +2468,18 @@ internal static class RimBridgeUiWorkbench
         };
     }
 
+    // Labels carry rich text tags such as <color=#999999FF>. The reply shows the text that the player reads.
+    private static string PlainText(string value)
+    {
+        return string.IsNullOrEmpty(value) || value.IndexOf('<') < 0 ? value : value.StripTags();
+    }
+
+    public static string IconName(Texture texture)
+    {
+        var name = texture == null ? null : texture.name;
+        return string.IsNullOrWhiteSpace(name) ? null : name;
+    }
+
     private static string NormalizeText(string value)
     {
         if (string.IsNullOrWhiteSpace(value))
@@ -2367,20 +2556,17 @@ internal static class RimBridgeUiWorkbench
     private static object DescribeLayout(UiLayoutSnapshot snapshot, bool includeOffscreen = false, int offset = 0)
     {
         var entries = new List<(UiLayoutSurfaceSnapshot Surface, UiLayoutElementSnapshot Element)>();
-        var surfaceStats = new Dictionary<UiLayoutSurfaceSnapshot, (int Offscreen, int Filler)>();
+        var surfaceStats = new Dictionary<UiLayoutSurfaceSnapshot, (int Offscreen, int Filler, int Unlabelled)>();
+        var inferredLabels = new Dictionary<UiLayoutElementSnapshot, InferredText>();
         foreach (var surface in snapshot.Surfaces)
         {
             var offscreen = 0;
             var filler = 0;
-            var scrollByContentRoot = FindScrollContentRoots(surface.Elements);
-            var byId = surface.Elements
-                .Where(element => string.IsNullOrEmpty(element.TargetId) == false)
-                .GroupBy(element => element.TargetId, StringComparer.Ordinal)
-                .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
+            var unlabelled = InferButtonLabels(surface, inferredLabels);
+            var byId = IndexElements(surface);
             foreach (var element in surface.Elements)
             {
-                var scrollView = FindEnclosingScrollView(element, byId, scrollByContentRoot);
-                var outside = scrollView != null && !Intersects(element.ScreenRect, scrollView.Scroll.ViewportScreenRect);
+                var outside = IsOutsideView(surface, element, byId);
 
                 if (IsLayoutFiller(element))
                 {
@@ -2397,10 +2583,14 @@ internal static class RimBridgeUiWorkbench
                 entries.Add((surface, element));
             }
 
-            surfaceStats[surface] = (offscreen, filler);
+            surfaceStats[surface] = (offscreen, filler, unlabelled);
         }
 
-        var described = ResponseBudget.TakePage(entries, offset, entry => DescribeLayoutElement(entry.Element), out var page);
+        var described = ResponseBudget.TakePage(
+            entries,
+            offset,
+            entry => DescribeLayoutElement(entry.Element, inferredLabels.TryGetValue(entry.Element, out var inferred) ? inferred : default),
+            out var page);
         var pageSurfaces = entries.Skip(Math.Max(0, offset)).Take(described.Count).Select(entry => entry.Surface).ToList();
 
         return new
@@ -2427,6 +2617,7 @@ internal static class RimBridgeUiWorkbench
                     screenRect = DescribeRect(surface.ScreenRect),
                     elementCount = surface.Elements.Count,
                     actionableElementCount = surface.Elements.Count(element => element.Actionable),
+                    unlabelledActionableElementCount = stats.Unlabelled,
                     offscreenElementCount = stats.Offscreen,
                     omittedLayoutFillerCount = stats.Filler,
                     elements
@@ -2436,6 +2627,51 @@ internal static class RimBridgeUiWorkbench
                 ? null
                 : "Elements scrolled out of view are omitted; scroll with rimworld/scroll_ui_target or pass includeOffscreen=true."
         };
+    }
+
+    private readonly struct InferredText
+    {
+        public InferredText(string label, string row, string column)
+        {
+            Label = label;
+            Row = row;
+            Column = column;
+        }
+
+        public string Label { get; }
+
+        public string Row { get; }
+
+        public string Column { get; }
+    }
+
+    // Gives unlabelled buttons the text of a label inside them, or else the row and column labels of a table cell.
+    // Returns how many actionable elements stay without any of these and without an icon. The click tools still match
+    // an element by its own empty label.
+    private static int InferButtonLabels(UiLayoutSurfaceSnapshot surface, Dictionary<UiLayoutElementSnapshot, InferredText> inferredLabels)
+    {
+        var items = surface.Elements.Select(element => new UiLabelInferenceItem
+        {
+            X = element.ScreenRect.X,
+            Y = element.ScreenRect.Y,
+            Width = element.ScreenRect.Width,
+            Height = element.ScreenRect.Height,
+            NeedsLabel = element.Actionable && string.IsNullOrWhiteSpace(element.Label),
+            LabelText = element.Kind == "label" ? element.Label : null
+        }).ToList();
+        var labels = UiLabelInference.InferLabels(items);
+        var (rows, columns) = UiLabelInference.InferTableContext(items, labels);
+        var unlabelled = 0;
+        for (var index = 0; index < labels.Length; index++)
+        {
+            var element = surface.Elements[index];
+            if (labels[index] != null || rows[index] != null || columns[index] != null)
+                inferredLabels[element] = new InferredText(labels[index], rows[index], columns[index]);
+            else if (element.Actionable && string.IsNullOrWhiteSpace(element.Label) && element.Icon == null)
+                unlabelled++;
+        }
+
+        return unlabelled;
     }
 
     // Spacers and empty layout slots carry geometry only: no label, value, or action.
@@ -2448,45 +2684,33 @@ internal static class RimBridgeUiWorkbench
             && (element.Kind == "spacing" || element.Kind == "slot");
     }
 
-    // Listings draw their scroll content as the sibling directly after the scroll view; that
-    // sibling (same depth and parent) is the content root for everything parented under it.
-    private static Dictionary<string, UiLayoutElementSnapshot> FindScrollContentRoots(List<UiLayoutElementSnapshot> elements)
+    private static Dictionary<string, UiLayoutElementSnapshot> IndexElements(UiLayoutSurfaceSnapshot surface)
     {
-        var roots = new Dictionary<string, UiLayoutElementSnapshot>(StringComparer.Ordinal);
-        for (var index = 0; index + 1 < elements.Count; index++)
-        {
-            var scrollView = elements[index];
-            var next = elements[index + 1];
-            if (scrollView.Scroll != null
-                && next.Depth == scrollView.Depth
-                && string.Equals(next.ParentTargetId, scrollView.ParentTargetId, StringComparison.Ordinal)
-                && string.IsNullOrEmpty(next.TargetId) == false)
-            {
-                roots[next.TargetId] = scrollView;
-            }
-        }
-
-        return roots;
+        return surface.Elements
+            .Where(element => string.IsNullOrEmpty(element.TargetId) == false)
+            .GroupBy(element => element.TargetId, StringComparer.Ordinal)
+            .ToDictionary(group => group.Key, group => group.First(), StringComparer.Ordinal);
     }
 
-    private static UiLayoutElementSnapshot FindEnclosingScrollView(
-        UiLayoutElementSnapshot element,
-        Dictionary<string, UiLayoutElementSnapshot> byId,
-        Dictionary<string, UiLayoutElementSnapshot> scrollByContentRoot)
+    // True when the game clips the element: it lies outside the viewport of a scroll view that contains it, or outside
+    // its window. A window draws its contents inside a group of its own rect. Dialog_DebugOptionListLister, for
+    // example, starts a new column only after a row passed its bottom edge.
+    private static bool IsOutsideView(UiLayoutSurfaceSnapshot surface, UiLayoutElementSnapshot element, Dictionary<string, UiLayoutElementSnapshot> byId)
     {
         var parentId = element.ParentTargetId;
         for (var guard = 0; guard < 64 && string.IsNullOrEmpty(parentId) == false; guard++)
         {
-            if (scrollByContentRoot.TryGetValue(parentId, out var scrollView))
-                return scrollView;
             if (!byId.TryGetValue(parentId, out var parent))
-                return null;
-            if (parent.Scroll != null)
-                return parent;
+                break;
+            if (parent.Scroll != null && !Intersects(element.ScreenRect, parent.Scroll.ViewportScreenRect))
+                return true;
             parentId = parent.ParentTargetId;
         }
 
-        return null;
+        return surface.SurfaceKind == "window"
+            && surface.ScreenRect.Width > 0f
+            && surface.ScreenRect.Height > 0f
+            && !Intersects(element.ScreenRect, surface.ScreenRect);
     }
 
     private static bool Intersects(UiRectSnapshot a, UiRectSnapshot b)
@@ -2505,15 +2729,21 @@ internal static class RimBridgeUiWorkbench
         };
     }
 
-    private static object DescribeLayoutElement(UiLayoutElementSnapshot element)
+    private static object DescribeLayoutElement(UiLayoutElementSnapshot element, InferredText inferred = default)
     {
         return new
         {
             targetId = element.TargetId,
             kind = element.Kind,
             source = element.Source,
-            label = element.Label,
-            valueText = element.ValueText,
+            label = PlainText(inferred.Label ?? element.Label),
+            labelInferred = inferred.Label == null ? (bool?)null : true,
+            rowLabel = PlainText(inferred.Row),
+            columnLabel = PlainText(inferred.Column),
+            icon = element.Icon,
+            // A text field shows its real text, which may contain a '<'.
+            valueText = element.Kind == "text_field" ? element.ValueText : PlainText(element.ValueText),
+            range = element.Minimum.HasValue && element.Maximum.HasValue ? new { min = element.Minimum.Value, max = element.Maximum.Value } : null,
             actionable = element.Actionable,
             clipCapable = element.ClipCapable ? (bool?)null : false,
             isChecked = element.Checked,
@@ -2546,7 +2776,7 @@ internal static class RimBridgeUiWorkbench
         };
     }
 
-    private static object CreateClickResponse(string targetId, UiStateSnapshot before, UiStateSnapshot after, string message, ContextMenuSnapshot openedMenu = null)
+    private static object CreateClickResponse(string targetId, UiStateSnapshot before, UiStateSnapshot after, string message, ContextMenuSnapshot openedMenu = null, string command = "click_ui_target")
     {
         var beforeIds = new HashSet<string>(before.Windows.Select(window => window.Type + "#" + window.Id), StringComparer.Ordinal);
         var afterIds = new HashSet<string>(after.Windows.Select(window => window.Type + "#" + window.Id), StringComparer.Ordinal);
@@ -2571,7 +2801,7 @@ internal static class RimBridgeUiWorkbench
         return new
         {
             success = true,
-            command = "click_ui_target",
+            command,
             changed,
             message = changed ? message : message + " UI state did not change.",
             targetId,
@@ -2635,6 +2865,22 @@ internal static class GizmoGridDrawer_DrawGizmoGrid_UiWorkbench_Patch
     }
 }
 
+[HarmonyPatch(typeof(TilePicker), nameof(TilePicker.TileSelectorOnGUI))]
+internal static class TilePicker_TileSelectorOnGUI_UiWorkbench_Patch
+{
+    [HarmonyPriority(Priority.First)]
+    public static void Prefix()
+    {
+        RimBridgeUiWorkbench.BeginTilePickerSurface();
+    }
+
+    [HarmonyPriority(Priority.Last)]
+    public static void Postfix()
+    {
+        RimBridgeUiWorkbench.EndSurface();
+    }
+}
+
 [HarmonyPatch(typeof(Widgets), nameof(Widgets.BeginGroup), new[] { typeof(Rect) })]
 internal static class Widgets_BeginGroup_UiWorkbench_Patch
 {
@@ -2642,8 +2888,40 @@ internal static class Widgets_BeginGroup_UiWorkbench_Patch
     {
         RimBridgeUiWorkbench.BeginContainer("group", "widgets.begin_group", rect);
     }
+}
 
-    public static void Postfix()
+// The group container ends with the group, so the controls drawn inside it are its children.
+[HarmonyPatch(typeof(Widgets), nameof(Widgets.EndGroup))]
+internal static class Widgets_EndGroup_UiWorkbench_Patch
+{
+    public static void Prefix()
+    {
+        RimBridgeUiWorkbench.EndContainer();
+    }
+}
+
+[HarmonyPatch(typeof(Widgets), nameof(Widgets.EndScrollView))]
+internal static class Widgets_EndScrollView_UiWorkbench_Patch
+{
+    public static void Prefix()
+    {
+        RimBridgeUiWorkbench.EndContainer();
+    }
+}
+
+[HarmonyPatch(typeof(LudeonTK.DevGUI), nameof(LudeonTK.DevGUI.EndGroup))]
+internal static class DevGUI_EndGroup_UiWorkbench_Patch
+{
+    public static void Prefix()
+    {
+        RimBridgeUiWorkbench.EndContainer();
+    }
+}
+
+[HarmonyPatch(typeof(LudeonTK.DevGUI), nameof(LudeonTK.DevGUI.EndScrollView))]
+internal static class DevGUI_EndScrollView_UiWorkbench_Patch
+{
+    public static void Prefix()
     {
         RimBridgeUiWorkbench.EndContainer();
     }
@@ -2661,10 +2939,50 @@ internal static class Widgets_BeginScrollView_UiWorkbench_Patch
     {
         RimBridgeUiWorkbench.BeginScrollViewContainer(outRect, ref scrollPosition, viewRect);
     }
+}
 
-    public static void Postfix()
+// The debug windows (Dialog_DebugOptionListLister, Dialog_Debug, the log window, the debug tables) draw through DevGUI,
+// which calls GUI directly. Without these containers, rows outside their scroll view counted as visible and clickable.
+[HarmonyPatch]
+internal static class DevGUI_BeginGroup_UiWorkbench_Patch
+{
+    public static MethodBase TargetMethod()
     {
-        RimBridgeUiWorkbench.EndContainer();
+        return AccessTools.Method(typeof(LudeonTK.DevGUI), nameof(LudeonTK.DevGUI.BeginGroup), [typeof(Rect)]);
+    }
+
+    public static void Prefix(Rect rect)
+    {
+        RimBridgeUiWorkbench.BeginContainer("group", "devgui.begin_group", rect);
+    }
+}
+
+[HarmonyPatch]
+internal static class DevGUI_BeginScrollView_UiWorkbench_Patch
+{
+    public static MethodBase TargetMethod()
+    {
+        return AccessTools.Method(typeof(LudeonTK.DevGUI), nameof(LudeonTK.DevGUI.BeginScrollView), [typeof(Rect), typeof(Vector2).MakeByRefType(), typeof(Rect), typeof(bool)]);
+    }
+
+    public static void Prefix(Rect outRect, ref Vector2 scrollPosition, Rect viewRect)
+    {
+        RimBridgeUiWorkbench.BeginScrollViewContainer(outRect, ref scrollPosition, viewRect);
+    }
+}
+
+// A FloatMenuGrid closes itself when the real mouse is more than 95 pixels away, which it always is for background
+// automation. Keep a grid open while the context-menu tools track it.
+[HarmonyPatch(typeof(FloatMenuGrid), "UpdateBaseColor")]
+internal static class FloatMenuGrid_UpdateBaseColor_Patch
+{
+    public static bool Prefix(FloatMenuGrid __instance, ref Color ___baseColor)
+    {
+        if (!RimBridgeContextMenus.IsAdoptedGrid(__instance))
+            return true;
+
+        ___baseColor = Color.white;
+        return false;
     }
 }
 
@@ -2695,6 +3013,8 @@ internal static class Listing_GetRect_UiWorkbench_Patch
     }
 }
 
+// Listing.Begin opens a group at listingRect, so curX and curY are already relative to it. The listing patches use
+// them without listingRect, as Listing.GetRect does.
 [HarmonyPatch(typeof(Listing), nameof(Listing.Gap), new[] { typeof(float) })]
 internal static class Listing_Gap_UiWorkbench_Patch
 {
@@ -2709,7 +3029,7 @@ internal static class Listing_Gap_UiWorkbench_Patch
         if (height <= 0f || !RimBridgeUiWorkbench.IsTrackingCurrentSurface())
             return;
 
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __state, __instance.ColumnWidth, height);
+        var rect = new Rect(__instance.curX, __state, __instance.ColumnWidth, height);
         RimBridgeUiWorkbench.RegisterPassiveElement("spacing", "listing.gap", rect, valueText: height.ToString("0.##"));
     }
 }
@@ -2728,26 +3048,19 @@ internal static class Listing_GapLine_UiWorkbench_Patch
         if (height <= 0f || !RimBridgeUiWorkbench.IsTrackingCurrentSurface())
             return;
 
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __state, __instance.ColumnWidth, height);
+        var rect = new Rect(__instance.curX, __state, __instance.ColumnWidth, height);
         RimBridgeUiWorkbench.RegisterPassiveElement("gap_line", "listing.gap_line", rect, valueText: height.ToString("0.##"));
     }
 }
 
+// Every label overload ends here: Widgets.Label(Rect, TaggedString), both Listing_Standard.Label overloads and
+// Widgets.LabelScrollable. A patch on one of those registers the same label again.
 [HarmonyPatch(typeof(Widgets), nameof(Widgets.Label), new[] { typeof(Rect), typeof(string) })]
 internal static class Widgets_Label_String_UiWorkbench_Patch
 {
     public static void Prefix(Rect rect, string label)
     {
         RimBridgeUiWorkbench.RegisterPassiveElement("label", "widgets.label", rect, label);
-    }
-}
-
-[HarmonyPatch(typeof(Widgets), nameof(Widgets.Label), new[] { typeof(Rect), typeof(TaggedString) })]
-internal static class Widgets_Label_TaggedString_UiWorkbench_Patch
-{
-    public static void Prefix(Rect rect, TaggedString label)
-    {
-        RimBridgeUiWorkbench.RegisterPassiveElement("label", "widgets.label", rect, label.ToString());
     }
 }
 
@@ -2765,17 +3078,20 @@ internal static class Widgets_TextField_UiWorkbench_Patch
     }
 }
 
+// The validated TextField calls TextField(rect, text), which registers the field and injects the value, and then keeps
+// its own text argument when the new value is too long or fails the pattern. So this patch must not inject into that
+// argument, which bypassed the validation, and must not register the field a second time. It only reports a rejection.
 [HarmonyPatch(typeof(Widgets), nameof(Widgets.TextField), new[] { typeof(Rect), typeof(string), typeof(int), typeof(Regex) })]
 internal static class Widgets_TextField_Validated_UiWorkbench_Patch
 {
-    public static void Prefix(Rect rect, ref string text, ref RimBridgeUiWorkbench.TextFieldPatchState __state)
+    public static void Prefix(ref object __state)
     {
-        __state = RimBridgeUiWorkbench.BeginTextField("widgets.text_field", rect, null, ref text);
+        __state = RimBridgeUiWorkbench.CaptureInstantTextRequest();
     }
 
-    public static void Postfix(ref string __result, RimBridgeUiWorkbench.TextFieldPatchState __state)
+    public static void Postfix(string __result, object __state)
     {
-        RimBridgeUiWorkbench.EndTextField(__state, ref __result);
+        RimBridgeUiWorkbench.CheckValidatedTextResult(__state, __result);
     }
 }
 
@@ -2855,9 +3171,9 @@ internal static class Gui_TextField_Limited_UiWorkbench_Patch
 [HarmonyPatch(typeof(GUI), "DoTextField", new[] { typeof(Rect), typeof(int), typeof(GUIContent), typeof(bool), typeof(int), typeof(GUIStyle), typeof(string), typeof(char) })]
 internal static class Gui_DoTextField_UiWorkbench_Patch
 {
-    public static void Prefix(int id)
+    public static void Prefix(Rect position, int id)
     {
-        RimBridgeUiWorkbench.FocusPendingTextField(id);
+        RimBridgeUiWorkbench.FocusPendingTextField(id, position);
     }
 }
 
@@ -3213,9 +3529,9 @@ internal static class Widgets_ButtonTextColored_UiWorkbench_Patch
 internal static class Widgets_ButtonImage_UiWorkbench_Patch
 {
     [HarmonyPriority(Priority.First)]
-    public static void Prefix(Rect butRect, ref RimBridgeUiWorkbench.UiPatchControlState __state)
+    public static void Prefix(Rect butRect, Texture2D tex, string tooltip, ref RimBridgeUiWorkbench.UiPatchControlState __state)
     {
-        __state = RimBridgeUiWorkbench.BeginCompoundControl("icon_button", "widgets.button_image", butRect, actionable: true);
+        __state = RimBridgeUiWorkbench.BeginCompoundControl("icon_button", "widgets.button_image", butRect, tooltip, actionable: true, icon: RimBridgeUiWorkbench.IconName(tex));
         RimBridgeUiWorkbench.PrepareControlInteraction(__state, butRect);
     }
 
@@ -3231,9 +3547,9 @@ internal static class Widgets_ButtonImage_UiWorkbench_Patch
 internal static class Widgets_ButtonImageColored_UiWorkbench_Patch
 {
     [HarmonyPriority(Priority.First)]
-    public static void Prefix(Rect butRect, ref RimBridgeUiWorkbench.UiPatchControlState __state)
+    public static void Prefix(Rect butRect, Texture2D tex, string tooltip, ref RimBridgeUiWorkbench.UiPatchControlState __state)
     {
-        __state = RimBridgeUiWorkbench.BeginCompoundControl("icon_button", "widgets.button_image", butRect, actionable: true);
+        __state = RimBridgeUiWorkbench.BeginCompoundControl("icon_button", "widgets.button_image", butRect, tooltip, actionable: true, icon: RimBridgeUiWorkbench.IconName(tex));
         RimBridgeUiWorkbench.PrepareControlInteraction(__state, butRect);
     }
 
@@ -3249,9 +3565,9 @@ internal static class Widgets_ButtonImageColored_UiWorkbench_Patch
 internal static class Widgets_ButtonImageHoverColored_UiWorkbench_Patch
 {
     [HarmonyPriority(Priority.First)]
-    public static void Prefix(Rect butRect, ref RimBridgeUiWorkbench.UiPatchControlState __state)
+    public static void Prefix(Rect butRect, Texture2D tex, string tooltip, ref RimBridgeUiWorkbench.UiPatchControlState __state)
     {
-        __state = RimBridgeUiWorkbench.BeginCompoundControl("icon_button", "widgets.button_image", butRect, actionable: true);
+        __state = RimBridgeUiWorkbench.BeginCompoundControl("icon_button", "widgets.button_image", butRect, tooltip, actionable: true, icon: RimBridgeUiWorkbench.IconName(tex));
         RimBridgeUiWorkbench.PrepareControlInteraction(__state, butRect);
     }
 
@@ -3260,26 +3576,6 @@ internal static class Widgets_ButtonImageHoverColored_UiWorkbench_Patch
         RimBridgeUiWorkbench.OverrideButtonResultIfPending(__state, ref __result);
         RimBridgeUiWorkbench.ObserveControlResult(__state, __result, "Activated an icon button UI target on the current surface.");
         RimBridgeUiWorkbench.EndCompoundControl(__state);
-    }
-}
-
-[HarmonyPatch(typeof(Listing_Standard), nameof(Listing_Standard.Label), new[] { typeof(string), typeof(float), typeof(Nullable<TipSignal>) })]
-internal static class ListingStandard_Label_String_UiWorkbench_Patch
-{
-    public static void Prefix(Listing_Standard __instance, string label)
-    {
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __instance.curY, __instance.ColumnWidth, Text.LineHeight);
-        RimBridgeUiWorkbench.RegisterPassiveElement("label", "listing_standard.label", rect, label);
-    }
-}
-
-[HarmonyPatch(typeof(Listing_Standard), nameof(Listing_Standard.Label), new[] { typeof(TaggedString), typeof(float), typeof(string) })]
-internal static class ListingStandard_Label_TaggedString_UiWorkbench_Patch
-{
-    public static void Prefix(Listing_Standard __instance, TaggedString label)
-    {
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __instance.curY, __instance.ColumnWidth, Text.LineHeight);
-        RimBridgeUiWorkbench.RegisterPassiveElement("label", "listing_standard.label", rect, label.ToString());
     }
 }
 
@@ -3294,7 +3590,7 @@ internal static class ListingStandard_CheckboxLabeled_Basic_UiWorkbench_Patch
     [HarmonyPriority(Priority.First)]
     public static void Prefix(Listing_Standard __instance, string label, ref bool checkOn, ref RimBridgeUiWorkbench.UiPatchControlState __state)
     {
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __instance.curY, __instance.ColumnWidth, Text.LineHeight);
+        var rect = new Rect(__instance.curX, __instance.curY, __instance.ColumnWidth, Text.LineHeight);
         __state = RimBridgeUiWorkbench.BeginCompoundControl("checkbox", "listing_standard.checkbox_labeled", rect, label, checkedState: checkOn);
         __state.InitialCheckedState = checkOn;
         RimBridgeUiWorkbench.PrepareControlInteraction(__state, rect);
@@ -3322,7 +3618,7 @@ internal static class ListingStandard_CheckboxLabeled_Tooltip_UiWorkbench_Patch
     [HarmonyPriority(Priority.First)]
     public static void Prefix(Listing_Standard __instance, string label, ref bool checkOn, ref RimBridgeUiWorkbench.UiPatchControlState __state)
     {
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __instance.curY, __instance.ColumnWidth, Text.LineHeight);
+        var rect = new Rect(__instance.curX, __instance.curY, __instance.ColumnWidth, Text.LineHeight);
         __state = RimBridgeUiWorkbench.BeginCompoundControl("checkbox", "listing_standard.checkbox_labeled", rect, label, checkedState: checkOn);
         __state.InitialCheckedState = checkOn;
         RimBridgeUiWorkbench.PrepareControlInteraction(__state, rect);
@@ -3342,16 +3638,37 @@ internal static class ListingStandard_CheckboxLabeled_Tooltip_UiWorkbench_Patch
 [HarmonyPatch(typeof(Listing_Standard), nameof(Listing_Standard.ButtonText), new[] { typeof(string), typeof(string), typeof(float) })]
 internal static class ListingStandard_ButtonText_UiWorkbench_Patch
 {
+    // ButtonText draws at GetRect(30f, widthPct), which can start a new column, and skips the button when that rect
+    // lies outside the listing's bounding rect. A skipped button is neither listed nor clicked.
     [HarmonyPriority(Priority.First)]
-    public static void Prefix(Listing_Standard __instance, string label, ref RimBridgeUiWorkbench.UiPatchControlState __state)
+    public static void Prefix(Listing_Standard __instance, string label, float widthPct, ref RimBridgeUiWorkbench.UiPatchControlState __state)
     {
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __instance.curY, __instance.ColumnWidth, Text.LineHeight);
+        const float height = 30f;
+        var x = __instance.curX;
+        var y = __instance.curY;
+        if (!__instance.maxOneColumn && y + height > __instance.listingRect.height)
+        {
+            y = 0f;
+            x += __instance.ColumnWidth + 17f;
+        }
+
+        var rect = new Rect(x, y, __instance.ColumnWidth * widthPct, height);
+        var bounds = __instance.BoundingRectCached;
+        if (bounds.HasValue && !rect.Overlaps(bounds.Value))
+        {
+            __state = null;
+            return;
+        }
+
         __state = RimBridgeUiWorkbench.BeginCompoundControl("button", "listing_standard.button_text", rect, label, actionable: true);
         RimBridgeUiWorkbench.PrepareControlInteraction(__state, rect);
     }
 
     public static void Postfix(string label, ref bool __result, ref RimBridgeUiWorkbench.UiPatchControlState __state)
     {
+        if (__state == null)
+            return;
+
         RimBridgeUiWorkbench.OverrideButtonResultIfPending(__state, ref __result);
         RimBridgeUiWorkbench.ObserveTargetActivation(__state, __result, label, "button");
         RimBridgeUiWorkbench.EndCompoundControl(__state);
@@ -3364,7 +3681,7 @@ internal static class ListingStandard_ButtonTextLabeled_UiWorkbench_Patch
     [HarmonyPriority(Priority.First)]
     public static void Prefix(Listing_Standard __instance, string label, string buttonLabel, ref RimBridgeUiWorkbench.UiPatchControlState __state)
     {
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __instance.curY, __instance.ColumnWidth, Text.LineHeight);
+        var rect = new Rect(__instance.curX, __instance.curY, __instance.ColumnWidth, Text.LineHeight);
         __state = RimBridgeUiWorkbench.BeginCompoundControl("button", "listing_standard.button_text_labeled", rect, RimBridgeUiWorkbench.IsTrackingCurrentSurface() ? $"{label}: {buttonLabel}" : null, actionable: true);
         RimBridgeUiWorkbench.PrepareControlInteraction(__state, rect);
     }
@@ -3382,7 +3699,7 @@ internal static class ListingStandard_TextEntryLabeled_UiWorkbench_Patch
 {
     public static void Prefix(Listing_Standard __instance, string label, string text)
     {
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __instance.curY, __instance.ColumnWidth, Text.LineHeight);
+        var rect = new Rect(__instance.curX, __instance.curY, __instance.ColumnWidth, Text.LineHeight);
         RimBridgeUiWorkbench.RegisterPassiveElement("text_field", "listing_standard.text_entry_labeled", rect, label, text);
     }
 }
@@ -3390,12 +3707,10 @@ internal static class ListingStandard_TextEntryLabeled_UiWorkbench_Patch
 [HarmonyPatch(typeof(Listing_Standard), nameof(Listing_Standard.SliderLabeled), new[] { typeof(string), typeof(float), typeof(float), typeof(float), typeof(float), typeof(string) })]
 internal static class ListingStandard_SliderLabeled_UiWorkbench_Patch
 {
-    public static void Prefix(Listing_Standard __instance, string label, float val, float min, float max)
+    // The slider registers itself through the Widgets.HorizontalSlider patch and takes this label.
+    public static void Prefix(string label)
     {
-        if (!RimBridgeUiWorkbench.IsTrackingCurrentSurface())
-            return;
-
-        var rect = new Rect(__instance.listingRect.x + __instance.curX, __instance.listingRect.y + __instance.curY, __instance.ColumnWidth, Text.LineHeight);
-        RimBridgeUiWorkbench.RegisterPassiveElement("slider", "listing_standard.slider_labeled", rect, label, $"{val:0.##} [{min:0.##}, {max:0.##}]");
+        if (RimBridgeUiWorkbench.IsTrackingCurrentSurface())
+            RimBridgeUiWorkbench.SetNextSliderLabel(label);
     }
 }

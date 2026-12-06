@@ -67,17 +67,18 @@ internal static class RimWorldSelectionSemantics
         };
     }
 
-    public static object ListSelectedGizmosResponse()
+    public static object ListSelectedGizmosResponse(int offset = 0)
     {
         if (Current.Game == null)
             return Failure("No game is currently loaded.");
 
         var selectedObjects = GetSelectedObjects();
         var selectionFingerprint = CreateSelectionFingerprint(selectedObjects);
-        var gizmos = BuildGroupedGizmos(selectedObjects, selectionFingerprint)
+        var groups = BuildGroupedGizmos(selectedObjects, selectionFingerprint)
             .Where(group => group.Representative?.Visible == true)
-            .Select(DescribeGroupedGizmo)
             .ToList();
+        // A large selection, such as a drag over a full stockpile, has many gizmo groups with many owners each.
+        var gizmos = ResponseBudget.TakePage(groups, offset, DescribeGroupedGizmo, out var page);
 
         return new
         {
@@ -85,10 +86,13 @@ internal static class RimWorldSelectionSemantics
             hasSelection = selectedObjects.Count > 0,
             selectionFingerprint,
             selectedCount = selectedObjects.Count,
-            gizmoCount = gizmos.Count,
-            gizmos
+            gizmoCount = groups.Count,
+            gizmos,
+            page
         };
     }
+
+    private const int MaxListedGizmoOwners = 5;
 
     public static object DescribeCurrentSelectionSnapshot(bool includeInspectDetails = false)
     {
@@ -147,6 +151,20 @@ internal static class RimWorldSelectionSemantics
                 message = $"Gizmo '{gizmoId}' is no longer visible for the current selection.",
                 requestedGizmoId = gizmoId,
                 selectionFingerprint = selectionFingerprintBefore
+            };
+        }
+
+        // Only a Command acts on ProcessInput. Other gizmos, such as the psyfocus bar or the hemogen slider, read the
+        // mouse inside their own GizmoOnGUI, so ProcessInput does nothing for them.
+        if (representative is not Command)
+        {
+            return new
+            {
+                success = false,
+                message = $"Gizmo '{gizmoId}' ({representative.GetType().Name}) is not a command. It reacts to the mouse inside its own drawing, such as a bar or a slider. Use rimworld/get_ui_layout and rimworld/click_ui_target on the gizmo grid instead.",
+                requestedGizmoId = gizmoId,
+                selectionFingerprint = selectionFingerprintBefore,
+                gizmo = DescribeGroupedGizmo(target)
             };
         }
 
@@ -398,9 +416,9 @@ internal static class RimWorldSelectionSemantics
         [
             representative?.GetType().FullName ?? "unknown",
             representative?.Order.ToString("0.####", System.Globalization.CultureInfo.InvariantCulture) ?? "0",
+            // Not Desc or TopRightLabel. They change while the game runs, for example a ritual repeat penalty in the
+            // description or the charges of an ability, and the id must stay the same between list and execute.
             command?.Label ?? string.Empty,
-            command?.Desc ?? string.Empty,
-            command?.TopRightLabel ?? string.Empty,
             groupedGizmos.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
             string.Join("|", ownerTokens)
         ];
@@ -430,10 +448,12 @@ internal static class RimWorldSelectionSemantics
                 ? representative.disabledReason
                 : null,
             visible = representative?.Visible ?? false,
+            executable = representative is Command,
             order = representative?.Order ?? 0f,
             groupSize = group.GroupedGizmos.Count,
             ownerCount = owners.Count,
-            owners,
+            owners = owners.Take(MaxListedGizmoOwners).ToList(),
+            ownersOmitted = owners.Count > MaxListedGizmoOwners ? owners.Count - MaxListedGizmoOwners : (int?)null,
             hotKeyDef = command?.hotKey?.defName,
             hotKey = command?.hotKey == null ? null : command.hotKey.MainKey.ToString(),
             supportsRightClick = representative?.RightClickFloatMenuOptions?.Any() == true,

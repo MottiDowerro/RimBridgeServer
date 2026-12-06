@@ -351,8 +351,10 @@ Playback default: RimWorld's private `TickManager.UltraSpeedBoost` is left off, 
 - `rimworld/delete_area` - Delete a mutable area such as a custom allowed area
 - `rimworld/delete_zone` - Delete an existing zone by id
 - `rimworld/list_plans` - List current-map plans (the planning marks players draw to outline intended building areas) with bounds and shape
+- `rimworld/get_map_summary` - Read the current map in one call: date, weather, temperature, active game conditions, wealth and pawn counts
 - `rimworld/get_cell_info` - Inspect one map cell, including things, blueprints, frames, designations, zones, and areas
 - `rimworld/list_power_nets` - List the current map's power nets with produced and consumed watts, stored energy, battery capacity and connected buildings
+- `rimworld/list_buildings` - List the current map's buildings with position, covered cells, rotation, faction, hit points and power state, filtered by def, architect category or player ownership
 - `rimworld/get_cells_info` - Inspect every map cell in a rectangle up to 1024 cells, including things, blueprints, frames, designations, zones, and areas
 - `rimworld/find_random_cell_near` - Use RimWorld's expanding-radius random cell search to find a nearby cell or footprint that satisfies generic map criteria
 - `rimworld/flood_fill_cells` - Analyze a contiguous area from one root cell using RimWorld's generic cell flood-fill algorithm and the same reusable footprint criteria as find_random_cell_near
@@ -368,8 +370,10 @@ Playback default: RimWorld's private `TickManager.UltraSpeedBoost` is left off, 
 - `rimworld/get_ui_layout` - Capture a generic structured layout snapshot of the current dialogs, windows, main tabs, dynamic inspect tab strip, or selected gizmo grid, including actionable controls, crop-ready screen rects, and scroll-view metadata
 - `rimworld/click_ui_target` - Activate an actionable UI control target returned by `rimworld/get_ui_layout` on the next real draw frame
 - `rimworld/set_text_field` - Write text into a text_field `ui-element` target returned by `rimworld/get_ui_layout`, either instantly or typed character by character through the live widget path
-- `rimworld/press_key` - Dispatch a synthetic key press through RimWorld's root OnGUI pass, where the time controls, gizmo hotkeys, and the top window's Return and Escape handling see it
+- `rimworld/press_key` - Dispatch a synthetic key press through RimWorld's root OnGUI pass, or into the contents of one window
 - `rimworld/scroll_ui_target` - Scroll a scroll_view `ui-element` target returned by `rimworld/get_ui_layout` on the next real draw frame
+- `rimworld/set_slider_value` - Set a slider `ui-element` target returned by `rimworld/get_ui_layout` to a value on the next real draw frame
+- `rimworld/click_ui_point` - Click a point inside a window, for controls that `rimworld/get_ui_layout` does not list as actionable
 - `rimworld/set_hover_target` - Set a bounded virtual cursor/hover target for UI review and screenshots, using a `ui-element` or screen target id, explicit screen coordinates, or a current-map cell, pawn, or thing
 - `rimworld/clear_hover_target` - Clear the current virtual cursor/hover target so screenshots, mouseover-driven UI, and map clicks return to the real cursor state
 - `rimworld/press_accept` - Send semantic accept input to the active RimWorld window stack without requiring OS focus
@@ -386,11 +390,12 @@ Playback default: RimWorld's private `TickManager.UltraSpeedBoost` is left off, 
 ### Selection And Colony State
 
 - `rimworld/list_colonists` - List player-controlled colonists available for selection and drafting, including stable pawn ids
+- `rimworld/list_pawns` - List every spawned pawn on the current map with its role, faction, position and job
 - `rimworld/clear_selection` - Clear the current map selection
 - `rimworld/select_pawn` - Select a single colonist by name or stable pawn id
 - `rimworld/deselect_pawn` - Deselect a single selected pawn by name or stable pawn id
 - `rimworld/set_draft` - Draft or undraft a colonist by name or stable pawn id
-- `rimworld/get_pawn_details` - Read one pawn of any faction by name or stable pawn id: skills with base level, aptitude and disabled state, current job, job queue, needs and hediffs
+- `rimworld/get_pawn_details` - Read one pawn of any faction by name or stable pawn id: skills with base level, aptitude and disabled state, current job, job queue, needs, hediffs, traits and work priorities
 - `rimworld/get_selected_pawn_inventory_state` - Read the selected pawn's carried thing and inventory contents, including Pick Up And Haul tracked items when available
 
 ### Selection Semantics And Notifications
@@ -412,6 +417,7 @@ Playback default: RimWorld's private `TickManager.UltraSpeedBoost` is left off, 
 - `rimworld/get_screen_targets` - Get current screen-space targets such as open windows and active context-menu geometry
 - `rimworld/get_map_target_info` - Resolve a current-map pawn or thing to its map position and occupied cell rectangle
 - `rimworld/jump_camera_to_pawn` - Jump the camera to a pawn by name or stable pawn id
+- `rimworld/select_world_tile` - Open the world view and select a world tile or the world object on it, for example to confirm a tile picker
 - `rimworld/jump_camera_to_cell` - Jump the camera to a map cell
 - `rimworld/move_camera` - Move the camera by a cell offset
 - `rimworld/zoom_camera` - Adjust the current camera zoom/root size
@@ -424,7 +430,7 @@ Playback default: RimWorld's private `TickManager.UltraSpeedBoost` is left off, 
 ### Save/Load And Spawning
 
 - `rimworld/list_saves` - List saved RimWorld games and optionally return only saves whose recorded mods are all currently active
-- `rimworld/spawn_thing` - Spawn a thing on the current map at a target cell
+- `rimworld/spawn_thing` - Spawn a thing or a generated pawn on the current map at a target cell
 - `rimworld/save_game` - Save the current game to a named save
 - `rimworld/load_game` - Load a named RimWorld save after verifying every recorded mod is active, with an explicit compatibility-check override
 - `rimworld/load_game_ready` - Load a named RimWorld save with an explicit compatibility-check override, then wait until the requested readiness level

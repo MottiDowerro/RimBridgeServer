@@ -243,7 +243,8 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Debug Actions And Mods", "Pause or unpause the game")]
-    [Tool("rimworld/pause_game", Description = "Pause or unpause the game")]
+    [Tool("rimworld/pause_game", Description = "Pause or unpause the game by its time speed",
+        ResultDescription = "timeSpeed is the time speed after the call. paused is true when the game does not run, also while a window, a long event or a cutscene forces a pause. forcePaused is true during such a forced pause. A forced pause does not change the time speed. So after an unpause the game runs when the forced pause ends.")]
     public object PauseGame([ToolParameter(Description = "True to pause, false to unpause")] bool pause = true)
     {
         return InvokeAlias(Arguments((nameof(pause), pause)));
@@ -304,9 +305,10 @@ public class RimBridgeTools
     [Tool("rimworld/list_debug_action_children", Description = "List direct children of a RimWorld debug action path. Naming a generated submenu such as Spawn thing... runs its generator, as opening it in the debug menu does; generated submenus among the children are returned with expandable=true and left unopened")]
     public object ListDebugActionChildren(
         [ToolParameter(Description = "Stable debug action path returned by the discovery tools")] string path,
-        [ToolParameter(Description = "Include child nodes that are currently hidden in the active game state")] bool includeHidden = false)
+        [ToolParameter(Description = "Include child nodes that are currently hidden in the active game state")] bool includeHidden = false,
+        [ToolParameter(Description = "Zero-based child offset for paging. The reply includes page.nextOffset when more children remain")] int offset = 0)
     {
-        return InvokeAlias(Arguments((nameof(path), path), (nameof(includeHidden), includeHidden)));
+        return InvokeAlias(Arguments((nameof(path), path), (nameof(includeHidden), includeHidden), (nameof(offset), offset)));
     }
 
     [ReadmeTool("Debug Actions And Mods", "Search the RimWorld debug-action tree by path, label, category, and source metadata; submenus the game generates on demand are returned with expandable=true until opened, and their entries are not searched")]
@@ -327,13 +329,14 @@ public class RimBridgeTools
     public object GetDebugAction(
         [ToolParameter(Description = "Stable debug action path returned by the discovery tools")] string path,
         [ToolParameter(Description = "Include immediate child nodes in the response")] bool includeChildren = true,
-        [ToolParameter(Description = "Include hidden child nodes when includeChildren is true")] bool includeHiddenChildren = false)
+        [ToolParameter(Description = "Include hidden child nodes when includeChildren is true")] bool includeHiddenChildren = false,
+        [ToolParameter(Description = "Zero-based child offset for paging when includeChildren is true. The reply includes page.nextOffset when more children remain")] int offset = 0)
     {
-        return InvokeAlias(Arguments((nameof(path), path), (nameof(includeChildren), includeChildren), (nameof(includeHiddenChildren), includeHiddenChildren)));
+        return InvokeAlias(Arguments((nameof(path), path), (nameof(includeChildren), includeChildren), (nameof(includeHiddenChildren), includeHiddenChildren), (nameof(offset), offset)));
     }
 
     [ReadmeTool("Debug Actions And Mods", "Execute direct, pawn-target, or map-target RimWorld debug actions by stable path")]
-    [Tool("rimworld/execute_debug_action", Description = "Execute a supported RimWorld debug action leaf by stable path, including ToolMap actions targeted by cell or current-map thing")]
+    [Tool("rimworld/execute_debug_action", Description = "Execute a supported RimWorld debug action leaf by stable path, including ToolMap actions targeted by cell or current-map thing. A pawn target can also be a pawn that a building of the current map holds, as with the debug tool of the game")]
     public object ExecuteDebugAction(
         [ToolParameter(Description = "Stable debug action path returned by the discovery tools")] string path,
         [ToolParameter(Description = "Optional current-map pawn name for ToolMapForPawns debug actions")] string pawnName = null,
@@ -375,14 +378,16 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Debug Actions And Mods", "Read semantic mod-configuration status for the current active load order, including warnings, ordering issues, and whether a restart is required to match the loaded session")]
-    [Tool("rimworld/get_mod_configuration_status", Description = "Read semantic mod-configuration status for the current active load order, including warnings, ordering issues, and whether a restart is required to match the loaded session")]
+    [Tool("rimworld/get_mod_configuration_status", Description = "Read semantic mod-configuration status for the current active load order, including warnings, ordering issues, and whether a restart is required to match the loaded session",
+        ResultDescription = "modListFromCommandLine is true when RimWorld started with a -mod command-line mod list. RimWorld then does not write ModsConfig.xml, so set_mod_enabled and reorder_mod change the list only until the game exits.")]
     public object GetModConfigurationStatus()
     {
         return InvokeAlias();
     }
 
     [ReadmeTool("Debug Actions And Mods", "Enable or disable one installed mod by stable mod id, package id, name, or folder name, optionally persisting the updated ModsConfig.xml immediately")]
-    [Tool("rimworld/set_mod_enabled", Description = "Enable or disable one installed mod by stable mod id, package id, name, or folder name, optionally persisting the updated ModsConfig.xml immediately")]
+    [Tool("rimworld/set_mod_enabled", Description = "Enable or disable one installed mod by stable mod id, package id, name, or folder name, optionally persisting the updated ModsConfig.xml immediately",
+        ResultDescription = "saved is false and notSavedReason tells why when RimWorld does not write ModsConfig.xml. This happens when the game started with a -mod command-line mod list.")]
     public object SetModEnabled(
         [ToolParameter(Description = "Stable modId from rimworld/list_mods, or an exact package id / package id (player-facing) / name / folder name match")] string modId,
         [ToolParameter(Description = "True to enable the mod in the current configuration, false to disable it")] bool enabled,
@@ -393,7 +398,8 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Debug Actions And Mods", "Move one currently enabled mod to a new zero-based active load-order index, optionally persisting the updated ModsConfig.xml immediately")]
-    [Tool("rimworld/reorder_mod", Description = "Move one currently enabled mod to a new zero-based active load-order index, optionally persisting the updated ModsConfig.xml immediately")]
+    [Tool("rimworld/reorder_mod", Description = "Move one currently enabled mod to a new zero-based active load-order index, optionally persisting the updated ModsConfig.xml immediately",
+        ResultDescription = "currentIndex is the index of the mod after the move. saved is false and notSavedReason tells why when RimWorld does not write ModsConfig.xml. This happens when the game started with a -mod command-line mod list.")]
     public object ReorderMod(
         [ToolParameter(Description = "Stable modId from rimworld/list_mods, or an exact package id / package id (player-facing) / name / folder name match")] string modId,
         [ToolParameter(Description = "Desired zero-based index within the current active mod load order")] int targetIndex,
@@ -474,7 +480,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Architect And Map State", "List Architect designators for one category, flattening dropdown widgets into actionable child designators")]
-    [Tool("rimworld/list_architect_designators", Description = "List Architect designators for one category, flattening dropdown widgets into actionable child designators")]
+    [Tool("rimworld/list_architect_designators", Description = "List Architect designators for one category, flattening dropdown widgets into actionable child designators. visible is false for a designator that the Architect menu hides, for example because its research is not finished. Designator ids do not depend on the game language or on the active child of a dropdown")]
     public object ListArchitectDesignators(
         [ToolParameter(Description = "Stable category id from rimworld/list_architect_categories or the raw category defName")] string categoryId,
         [ToolParameter(Description = "Include designators that are currently hidden")] bool includeHidden = false,
@@ -485,14 +491,15 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Architect And Map State", "Select an Architect designator by stable id without relying on foreground UI interaction")]
-    [Tool("rimworld/select_architect_designator", Description = "Select an Architect designator by stable id without relying on foreground UI interaction")]
+    [Tool("rimworld/select_architect_designator", Description = "Select an Architect designator by stable id without relying on foreground UI interaction. For a dropdown child, the child becomes the active and selected designator, as in the game. A designator that the Architect menu hides is refused unless god mode is on")]
     public object SelectArchitectDesignator([ToolParameter(Description = "Stable designator id returned by rimworld/list_architect_designators")] string designatorId)
     {
         return InvokeAlias(Arguments((nameof(designatorId), designatorId)));
     }
 
     [ReadmeTool("Architect And Map State", "Apply an Architect designator to one cell or a rectangle, with optional dry-run validation, material and rotation; zone designators create a new zone unless rimworld/set_zone_target chose an existing one")]
-    [Tool("rimworld/apply_architect_designator", Description = "Apply an Architect designator to one cell or a rectangle, with optional dry-run validation, material and rotation; zone designators create a new zone unless rimworld/set_zone_target chose an existing one")]
+    [Tool("rimworld/apply_architect_designator", Description = "Apply an Architect designator to one cell or a rectangle, with optional dry-run validation, material and rotation. Zone designators create a new zone unless rimworld/set_zone_target chose an existing one. A designator that the Architect menu hides, for example because its research is not finished, is refused unless god mode is on",
+        ResultDescription = "acceptedCellCount counts the cells that the designator accepts. For a zone, appliedCellCount counts the cells that this call put into a zone, and zone is the zone that got them. A target zone from rimworld/set_zone_target only grows. It takes unzoned cells that connect to it, as the game does. Cells of another zone and cells that do not connect are in rejectedCells with a reason. A fishing zone takes only cells of its own water type.")]
     public object ApplyArchitectDesignator(
         [ToolParameter(Description = "Stable designator id returned by rimworld/list_architect_designators")] string designatorId,
         [ToolParameter(Description = "Target cell x coordinate")] int x,
@@ -579,8 +586,17 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(includeCells), includeCells)));
     }
 
+    [ReadmeTool("Architect And Map State", "Read the current map in one call: date, weather, temperature, active game conditions, wealth and pawn counts")]
+    [Tool("rimworld/get_map_summary", Description = "Read the current map in one call: date, weather, temperature, active game conditions, wealth and pawn counts",
+        ResultDescription = "The map summary. date.dayOfQuadrum is 1 to 15, as the game shows it. date.hour is 0 to 23 in local map time. outdoorTemperatureC is the current outdoor temperature in degrees Celsius. activeConditions lists the game conditions that affect the map, world conditions included, and is omitted when none is active. wealth comes from the game's wealth count. The game counts again when the last count is more than 5000 ticks old, so wealth can be up to 5000 ticks old. pawnCounts counts the pawns of rimworld/list_pawns, so it includes pawns that a building holds. held counts these held pawns. colonists, prisoners, slaves, animals, mechs, hostiles and others count the roles of rimworld/list_pawns, so they add up to total. colonyAnimals counts spawned colony animals. colonists does not count the colony's slaves, and rimworld/list_colonists counts both. colonyAnimals counts the player's animals in any role.")]
+    public object GetMapSummary()
+    {
+        return InvokeAlias();
+    }
+
     [ReadmeTool("Architect And Map State", "Inspect one map cell, including things, blueprints, frames, designations, zones, and areas")]
-    [Tool("rimworld/get_cell_info", Description = "Inspect one map cell, including things, blueprints, frames, designations, zones, and areas")]
+    [Tool("rimworld/get_cell_info", Description = "Inspect one map cell, including terrain layers, things, blueprints, frames, designations, zones, and areas",
+        ResultDescription = "terrainDefName is the top terrain. underTerrainDefName is the terrain under a floor. foundationDefName is a foundation such as a bridge or the Odyssey substructure. polluted is reported with Biotech. vacuum is reported with Odyssey when the cell is in vacuum, from 0 to 1.")]
     public object GetCellInfo(
         [ToolParameter(Description = "Target cell x coordinate")] int x,
         [ToolParameter(Description = "Target cell z coordinate")] int z)
@@ -598,11 +614,24 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(thingId), thingId), (nameof(includeTransmitters), includeTransmitters)));
     }
 
+    [ReadmeTool("Architect And Map State", "List the current map's buildings with position, covered cells, rotation, faction, hit points and power state, filtered by def, architect category or player ownership")]
+    [Tool("rimworld/list_buildings", Description = "List the current map's buildings with position, covered cells, rotation, faction, hit points and power state, filtered by def, architect category or player ownership",
+        ResultDescription = "The buildings, paged. Frames of buildings under construction are included. Blueprints, natural rock and plants are not. The def name of a frame starts with Frame_, and frameBuildDefName is the def that the frame builds. A frame has no architect category, so a category filter does not list it. An unknown defName or category fails. position is the cell where the game places the building. It lies inside occupiedRect but is not always its center. occupiedRect is the rectangle of cells that the building covers after rotation. Its x and z are the south-west cell, as for rimworld/get_cells_info. rotation is north, east, south or west and is omitted when the def does not rotate. hitPoints and maxHitPoints are omitted when the def has no hit points. powerOn is omitted when the building has no power trader. Use rimworld/list_power_nets for watts and stored energy. page.total is the number of buildings after the filters. The reply includes page.nextOffset when more buildings remain.")]
+    public object ListBuildings(
+        [ToolParameter(Description = "Optional def name such as Wall or Battery. The filter ignores case")] string defName = null,
+        [ToolParameter(Description = "Optional architect category. Give the architect-category id from rimworld/list_architect_categories or the DesignationCategoryDef name, for example Structure")] string category = null,
+        [ToolParameter(Description = "True to list only the player's buildings")] bool playerOnly = false,
+        [ToolParameter(Description = "Zero-based building offset for paging. The reply includes page.nextOffset when more buildings remain")] int offset = 0)
+    {
+        return InvokeAlias(Arguments((nameof(defName), defName), (nameof(category), category), (nameof(playerOnly), playerOnly), (nameof(offset), offset)));
+    }
+
     [ReadmeTool("Architect And Map State", "Inspect every map cell in a rectangle up to 1024 cells, including things, blueprints, frames, designations, zones, and areas")]
-    [Tool("rimworld/get_cells_info", Description = "Inspect every map cell in a rectangle up to 1024 cells, including things, blueprints, frames, designations, zones, and areas")]
+    [Tool("rimworld/get_cells_info", Description = "Inspect every map cell in a rectangle up to 1024 cells, including terrain layers, things, blueprints, frames, designations, zones, and areas",
+        ResultDescription = "terrain is the top terrain. underTerrain is the terrain under a floor. foundation is a foundation such as a bridge or the Odyssey substructure. polluted is true for a polluted cell with Biotech. vacuum is the vacuum of the cell with Odyssey, from 0 to 1. A null field does not apply to the cell.")]
     public object GetCellsInfo(
-        [ToolParameter(Description = "Top-left cell x coordinate")] int x,
-        [ToolParameter(Description = "Top-left cell z coordinate")] int z,
+        [ToolParameter(Description = "South-west cell x coordinate. This is the cell with the lowest x and the lowest z in the rectangle")] int x,
+        [ToolParameter(Description = "South-west cell z coordinate. z grows north")] int z,
         [ToolParameter(Description = "Rectangle width in cells; width * height must not exceed 1024")] int width = 1,
         [ToolParameter(Description = "Rectangle height in cells; width * height must not exceed 1024")] int height = 1,
         [ToolParameter(Description = "Zero-based row-major cell offset for paging; large rectangles return page.nextOffset when the response size budget is reached")] int offset = 0)
@@ -619,7 +648,7 @@ public class RimBridgeTools
         [ToolParameter(Description = "Maximum search radius in cells")] int maxSearchRadius = 60,
         [ToolParameter(Description = "Footprint width to validate at each candidate cell")] int width = 1,
         [ToolParameter(Description = "Footprint height to validate at each candidate cell")] int height = 1,
-        [ToolParameter(Description = "Interpret the candidate cell as the footprint's top_left or center anchor")] string footprintAnchor = "top_left",
+        [ToolParameter(Description = "Interpret the candidate cell as the footprint's top_left or center anchor. top_left is the south-west cell of the footprint")] string footprintAnchor = "top_left",
         [ToolParameter(Description = "Require every footprint cell to be walkable")] bool requireWalkable = false,
         [ToolParameter(Description = "Require every footprint cell to be standable")] bool requireStandable = false,
         [ToolParameter(Description = "Require every footprint cell to be unfogged")] bool requireNotFogged = false,
@@ -655,7 +684,7 @@ public class RimBridgeTools
         [ToolParameter(Description = "Maximum number of matching cells to include in the returned sample list")] int maxReturnedCells = 64,
         [ToolParameter(Description = "Footprint width to validate at each visited cell")] int width = 1,
         [ToolParameter(Description = "Footprint height to validate at each visited cell")] int height = 1,
-        [ToolParameter(Description = "Interpret each visited cell as the footprint's top_left or center anchor")] string footprintAnchor = "top_left",
+        [ToolParameter(Description = "Interpret each visited cell as the footprint's top_left or center anchor. top_left is the south-west cell of the footprint")] string footprintAnchor = "top_left",
         [ToolParameter(Description = "Require every footprint cell to be walkable")] bool requireWalkable = false,
         [ToolParameter(Description = "Require every footprint cell to be standable")] bool requireStandable = false,
         [ToolParameter(Description = "Require every footprint cell to be unfogged")] bool requireNotFogged = false,
@@ -725,7 +754,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("UI And Input", "Capture a generic structured layout snapshot of the current dialogs, windows, main tabs, dynamic inspect tab strip, or selected gizmo grid, including actionable controls, crop-ready screen rects, and scroll-view metadata")]
-    [Tool("rimworld/get_ui_layout", Description = "Capture a generic structured layout snapshot of the current dialogs, windows, main tabs, dynamic inspect tab strip, or selected gizmo grid, including actionable controls, crop-ready screen rects, and scroll-view metadata", ResultDescription = "A structured layout snapshot for the requested surface, including ui-surface and ui-element target ids that can be passed to rimworld/take_screenshot, rimworld/click_ui_target, rimworld/scroll_ui_target, or rimworld/set_hover_target.")]
+    [Tool("rimworld/get_ui_layout", Description = "Capture a generic structured layout snapshot of the current dialogs, windows, main tabs, dynamic inspect tab strip, or selected gizmo grid, including actionable controls, crop-ready screen rects, and scroll-view metadata", ResultDescription = "A structured layout snapshot for the requested surface, including ui-surface and ui-element target ids that can be passed to rimworld/take_screenshot, rimworld/click_ui_target, rimworld/scroll_ui_target, or rimworld/set_hover_target. An unlabelled control takes the text of a label inside it and reports labelInferred. A table cell without a label reports rowLabel and columnLabel. An icon button reports its texture as icon, and a slider reports its range. unlabelledActionableElementCount counts the actionable elements that have none of these labels and no icon.")]
     public object GetUiLayout(
         [ToolParameter(Description = "Optional surface target id such as a window target from rimworld/get_screen_targets, a main-tab target from rimworld/list_main_tabs, or selection-gizmos for the selected-pawn gizmo grid")] string surfaceId = null,
         [ToolParameter(Description = "Maximum time to wait for the requested UI surface to draw on screen")] int timeoutMs = 2000,
@@ -739,13 +768,15 @@ public class RimBridgeTools
     [Tool("rimworld/click_ui_target", Description = "Activate an actionable UI control target returned by rimworld/get_ui_layout on the next real draw frame", ResultDescription = "The click result. changed reports only window and main-tab changes. A control that changes a value in place, such as a quantity arrow, reports changed=false; read a fresh layout to see the new value.")]
     public object ClickUiTarget(
         [ToolParameter(Description = "Actionable ui-element target id returned by rimworld/get_ui_layout")] string targetId,
-        [ToolParameter(Description = "Maximum time to wait for the target control to be redrawn so the click can be injected")] int timeoutMs = 2000)
+        [ToolParameter(Description = "Maximum time to wait for the target control to be redrawn so the click can be injected")] int timeoutMs = 2000,
+        [ToolParameter(Description = "Mouse button: left, right or middle. The control and the code after it see this button, for example a right click that opens a menu")] string button = "left",
+        [ToolParameter(Description = "Modifier keys to hold, for example shift, ctrl or shift+ctrl. With the default key bindings, the game reads ctrl as 10x and shift as 100x quantity steps")] string modifiers = null)
     {
-        return InvokeAlias(Arguments((nameof(targetId), targetId), (nameof(timeoutMs), timeoutMs)));
+        return InvokeAlias(Arguments((nameof(targetId), targetId), (nameof(timeoutMs), timeoutMs), (nameof(button), button), (nameof(modifiers), modifiers)));
     }
 
     [ReadmeTool("UI And Input", "Write text into a text_field ui-element target returned by rimworld/get_ui_layout, either instantly or typed character by character through the live widget path")]
-    [Tool("rimworld/set_text_field", Description = "Write text into a text_field ui-element target returned by rimworld/get_ui_layout, either instantly or typed character by character through the live widget path. Only elements reported by widgets.text_field or gui.text_field can be driven; a single-line labelled entry also reports its input box as widgets.text_field, and multi-line text areas are not supported")]
+    [Tool("rimworld/set_text_field", Description = "Write text into a text_field ui-element target returned by rimworld/get_ui_layout, either instantly or typed character by character through the live widget path. The tool drives elements from widgets.text_field, gui.text_field and gui.text_area. A single-line labelled entry also reports its input box as a widgets.text_field element. Target that element")]
     public object SetTextField(
         [ToolParameter(Description = "text_field ui-element target id returned by rimworld/get_ui_layout")] string targetId,
         [ToolParameter(Description = "The text to enter")] string text,
@@ -759,15 +790,16 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(targetId), targetId), (nameof(text), text), (nameof(mode), mode), (nameof(charsPerSecond), charsPerSecond), (nameof(jitterPercent), jitterPercent), (nameof(clearFirst), clearFirst), (nameof(controlName), controlName), (nameof(timeoutMs), timeoutMs)));
     }
 
-    [ReadmeTool("UI And Input", "Dispatch a synthetic key press through RimWorld's root OnGUI pass, where the time controls, gizmo hotkeys, and the top window's Return and Escape handling see it")]
-    [Tool("rimworld/press_key", Description = "Dispatch a synthetic key press (KeyDown, then KeyUp) through RimWorld's root OnGUI pass. Handlers outside window contents see it: the time controls, gizmo hotkeys, and the window stack's accept and cancel handling for Return and Escape. Code inside a window's own contents, focused text fields included, does not, and success means the event was dispatched, not that anything handled it")]
+    [ReadmeTool("UI And Input", "Dispatch a synthetic key press through RimWorld's root OnGUI pass, or into the contents of one window")]
+    [Tool("rimworld/press_key", Description = "Dispatch a synthetic key press (KeyDown, then KeyUp). Without surfaceId, the key goes through RimWorld's root OnGUI pass. The time controls, gizmo hotkeys and the window stack's Return and Escape handling see it there. Code inside a window's contents does not see it there. With surfaceId, the key goes to the contents of that window or main tab, and a focused text field there gets it. Success means that the event was dispatched, not that anything handled it")]
     public object PressKey(
         [ToolParameter(Description = "UnityEngine.KeyCode name such as Return, Escape, A, or Alpha1; common aliases like enter and esc are accepted")] string key,
         [ToolParameter(Description = "Optional single character to deliver with the KeyDown event, for handlers that read Event.character")] string character = null,
         [ToolParameter(Description = "Optional comma-, space-, or plus-separated event modifiers such as shift, ctrl, alt, or command")] string modifiers = null,
-        [ToolParameter(Description = "Maximum time to wait for the key press to be processed")] int timeoutMs = 2000)
+        [ToolParameter(Description = "Maximum time to wait for the key press to be processed")] int timeoutMs = 2000,
+        [ToolParameter(Description = "Optional window or main-tab surface: a surfaceTargetId or a ui-surface target id from rimworld/get_ui_layout. The key then goes to that window's contents")] string surfaceId = null)
     {
-        return InvokeAlias(Arguments((nameof(key), key), (nameof(character), character), (nameof(modifiers), modifiers), (nameof(timeoutMs), timeoutMs)));
+        return InvokeAlias(Arguments((nameof(key), key), (nameof(character), character), (nameof(modifiers), modifiers), (nameof(timeoutMs), timeoutMs), (nameof(surfaceId), surfaceId)));
     }
 
     [ReadmeTool("UI And Input", "Scroll a scroll_view ui-element target returned by rimworld/get_ui_layout on the next real draw frame")]
@@ -781,6 +813,29 @@ public class RimBridgeTools
         [ToolParameter(Description = "Maximum time to wait for the target scroll view to be redrawn so the scroll can be applied")] int timeoutMs = 2000)
     {
         return InvokeAlias(Arguments((nameof(targetId), targetId), (nameof(deltaY), deltaY), (nameof(deltaX), deltaX), (nameof(targetY), targetY), (nameof(targetX), targetX), (nameof(timeoutMs), timeoutMs)));
+    }
+
+    [ReadmeTool("UI And Input", "Set a slider ui-element target returned by rimworld/get_ui_layout to a value on the next real draw frame")]
+    [Tool("rimworld/set_slider_value", Description = "Set a slider ui-element target returned by rimworld/get_ui_layout to a value. The slider returns the value to the game's code on the next draw, as if the player dragged it. The game clamps the value to the slider range and rounds it to the slider step", ResultDescription = "The value before the change and the value that the slider returned.")]
+    public object SetSliderValue(
+        [ToolParameter(Description = "Slider ui-element target id from rimworld/get_ui_layout. Its range field gives the minimum and maximum")] string targetId,
+        [ToolParameter(Description = "The new slider value")] float value,
+        [ToolParameter(Description = "Maximum time to wait for the slider to be redrawn")] int timeoutMs = 2000)
+    {
+        return InvokeAlias(Arguments((nameof(targetId), targetId), (nameof(value), value), (nameof(timeoutMs), timeoutMs)));
+    }
+
+    [ReadmeTool("UI And Input", "Click a point inside a window, for controls that rimworld/get_ui_layout does not list as actionable")]
+    [Tool("rimworld/click_ui_point", Description = "Click a point inside a window or main tab. The window contents get a real mouse down and mouse up at the point, so a mod's own controls react too. Use it for controls that rimworld/get_ui_layout does not list as actionable. Use rimworld/click_ui_target for listed controls, because it reports which control reacted", ResultDescription = "The click result. The tool cannot tell which control reacted. changed reports only window and main-tab changes.")]
+    public object ClickUiPoint(
+        [ToolParameter(Description = "A ui-element or ui-surface target id from rimworld/get_ui_layout, or a window or main-tab surfaceTargetId. Without x and y, the tool clicks the center of the ui-element")] string targetId,
+        [ToolParameter(Description = "Screen x of the point, in the coordinates of the screenRect fields of rimworld/get_ui_layout")] float? x = null,
+        [ToolParameter(Description = "Screen y of the point, in the coordinates of the screenRect fields of rimworld/get_ui_layout")] float? y = null,
+        [ToolParameter(Description = "Mouse button: left, right or middle")] string button = "left",
+        [ToolParameter(Description = "Modifier keys to hold, for example shift, ctrl or shift+ctrl")] string modifiers = null,
+        [ToolParameter(Description = "Maximum time to wait for the window to draw the mouse down and the mouse up")] int timeoutMs = 2000)
+    {
+        return InvokeAlias(Arguments((nameof(targetId), targetId), (nameof(x), x), (nameof(y), y), (nameof(button), button), (nameof(modifiers), modifiers), (nameof(timeoutMs), timeoutMs)));
     }
 
     [ReadmeTool("UI And Input", "Set a bounded virtual cursor/hover target for UI review and screenshots, using a ui-element or screen target id, explicit screen coordinates, or a current-map cell, pawn, or thing")]
@@ -838,14 +893,14 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("UI And Input", "Send semantic cancel input to the active RimWorld window stack without requiring OS focus")]
-    [Tool("rimworld/press_cancel", Description = "Send semantic cancel input to the active RimWorld window stack without requiring OS focus")]
+    [Tool("rimworld/press_cancel", Description = "Send semantic cancel input as the Escape key does, without requiring OS focus. It ends an active debug tool first. Then the open windows get it. With no window that closes on cancel, it deselects the selected Architect designator")]
     public object PressCancel()
     {
         return InvokeAlias();
     }
 
     [ReadmeTool("UI And Input", "Close an open RimWorld window by type name or, if omitted, the topmost window")]
-    [Tool("rimworld/close_window", Description = "Close an open RimWorld window by type name or, if omitted, the topmost window")]
+    [Tool("rimworld/close_window", Description = "Close an open RimWorld window by type name or, if omitted, the topmost window. Without a type, the tool skips ImmediateWindow helpers such as tooltips")]
     public object CloseWindow([ToolParameter(Description = "Optional short or full .NET type name of the target window")] string windowType = null)
     {
         return InvokeAlias(Arguments((nameof(windowType), windowType)));
@@ -868,7 +923,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("UI And Input", "Switch RimWorld to an installed language by the recommendedQuery from rimworld/list_languages or another exact language name match, mirroring the main-menu language picker and saving prefs")]
-    [Tool("rimworld/switch_language", Description = "Switch RimWorld to an installed language by the recommendedQuery from rimworld/list_languages or another exact language name match, mirroring the main-menu language picker and saving prefs")]
+    [Tool("rimworld/switch_language", Description = "Switch RimWorld to an installed language by the recommendedQuery from rimworld/list_languages or another exact language name match, mirroring the main-menu language picker and saving prefs. This works only at the main menu, because a switch reloads all game data")]
     public object SwitchLanguage([ToolParameter(Description = "Prefer the recommendedQuery from rimworld/list_languages; exact language ids and exact display/native/English names also work")] string language)
     {
         return InvokeAlias(Arguments((nameof(language), language)));
@@ -908,6 +963,16 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(currentMapOnly), currentMapOnly)));
     }
 
+    [ReadmeTool("Selection And Colony State", "List every spawned pawn on the current map with its role, faction, position and job")]
+    [Tool("rimworld/list_pawns", Description = "List every living pawn on the current map with its role, faction, position and job. This includes pawns that a building holds, such as an entity on a holding platform or a colonist in a cryptosleep casket",
+        ResultDescription = "The pawns, paged. role is colonist, prisoner, slave, animal, mech, hostile or other. Every pawn has exactly one role. A prisoner or a slave of the colony has that role. rimworld/list_colonists also lists slaves. Any other pawn that is hostile to the player has role hostile, so a manhunter animal is hostile. A colony mech has role mech. other includes visitors, traders and colony ghouls. hostileToPlayer is true while the pawn is hostile to the player, also during a prison break, a slave rebellion or a berserk mental state. factionIsPlayer is true for the player's pawns, including colony animals and mechs. A held pawn has heldBy, which is the thing that holds it, and position is the cell of that thing. A carried baby has the carrying pawn as heldBy. Use pawnId with rimworld/get_pawn_details for skills, needs, hediffs, traits and work priorities. page.total is the number of pawns after the role filter. The reply includes page.nextOffset when more pawns remain.")]
+    public object ListPawns(
+        [ToolParameter(Description = "Optional role filter: colonist, prisoner, slave, animal, mech, hostile or other. Leave it empty to list every pawn")] string role = null,
+        [ToolParameter(Description = "Zero-based pawn offset for paging. The reply includes page.nextOffset when more pawns remain")] int offset = 0)
+    {
+        return InvokeAlias(Arguments((nameof(role), role), (nameof(offset), offset)));
+    }
+
     [ReadmeTool("Selection And Colony State", "Clear the current map selection")]
     [Tool("rimworld/clear_selection", Description = "Clear the current map selection")]
     public object ClearSelection()
@@ -916,7 +981,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Selection And Colony State", "Select a single colonist by name or stable pawn id")]
-    [Tool("rimworld/select_pawn", Description = "Select a single colonist by name or stable pawn id")]
+    [Tool("rimworld/select_pawn", Description = "Select one spawned pawn of the current map by name or stable pawn id, as a click in the game does. The pawn can be a colonist, an animal, a mech, a visitor or an enemy")]
     public object SelectPawn(
         [ToolParameter(Description = "Optional colonist name, short name, or full name")] string pawnName = null,
         [ToolParameter(Description = "Optional stable colonist pawn id from rimworld/list_colonists")] string pawnId = null,
@@ -935,7 +1000,8 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Selection And Colony State", "Draft or undraft a colonist by name or stable pawn id")]
-    [Tool("rimworld/set_draft", Description = "Draft or undraft a colonist by name or stable pawn id")]
+    [Tool("rimworld/set_draft", Description = "Draft or undraft a spawned player pawn by name or stable pawn id: a colonist, a slave, a colony mech or a colony ghoul. The tool uses the draft toggle of the game, so the rules of the game apply",
+        ResultDescription = "success is false when the game shows no draft toggle or disables it. disabledReason then gives the reason of the game, for example a downed pawn, a mech outside the range of its mechanitor or a ritual that does not allow drafting. changed is false when the pawn already had the requested state.")]
     public object SetDraft(
         [ToolParameter(Description = "Optional colonist name")] string pawnName = null,
         [ToolParameter(Description = "Optional stable colonist pawn id from rimworld/list_colonists")] string pawnId = null,
@@ -944,9 +1010,9 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(pawnName), pawnName), (nameof(pawnId), pawnId), (nameof(drafted), drafted)));
     }
 
-    [ReadmeTool("Selection And Colony State", "Read one pawn of any faction by name or stable pawn id: skills with base level, aptitude and disabled state, current job, job queue, needs and hediffs")]
-    [Tool("rimworld/get_pawn_details", Description = "Read one pawn of any faction by name or stable pawn id: skills with base level, aptitude and disabled state, current job, job queue, needs and hediffs",
-        ResultDescription = "The pawn details. skills[].level is the level with aptitudes and is 0 when totallyDisabled is true. skills[].levelInt is the base level. passion is None, Minor or Major. jobQueue lists the queued jobs without reports. The reply omits job, skills, needs and hediffs when the pawn has none.")]
+    [ReadmeTool("Selection And Colony State", "Read one pawn of any faction by name or stable pawn id: skills with base level, aptitude and disabled state, current job, job queue, needs, hediffs, traits and work priorities")]
+    [Tool("rimworld/get_pawn_details", Description = "Read one pawn of any faction by name or stable pawn id: identity, skills with base level, aptitude and disabled state, current job, job queue, needs, hediffs, traits and work priorities",
+        ResultDescription = "The pawn details. pawn.heldBy is the thing that holds an unspawned pawn, and pawn.position is then the cell of that thing. identity has the role from rimworld/list_pawns, factionLeader for the leader of a faction, the gender, the ages, the life stage and the developmental stage. It also has the guest status of a prisoner or a slave, the xenotype and the genes, the ideoligion, its certainty and the role in it, the royal titles, the psylink level, the abilities, the mutant def and the overseer of a mech. A field is omitted when it does not apply, for example without the DLC that adds it. genes[].xenogene is false for an endogene. genes[].active is false when another gene overrides the gene. skills[].level is the level with aptitudes and is 0 when totallyDisabled is true. skills[].levelInt is the base level. passion is None, Minor or Major. jobQueue lists the queued jobs without reports. traits[].degree is the trait degree. traits[].suppressed is true when a gene or another trait suppresses the trait, or when another gene overrides the gene that gives it. workPriorities lists all work types with the highest natural priority first. The Work tab shows the visible work types in this order. visible is true for the work types that the Work tab shows. disabled is true when the game disables the work type for the pawn now. permanentlyDisabled uses the game's permanent list. It is true when a backstory or a trait disables the work type, or when a colony mech or a turned mutant cannot do it. Other causes, such as genes, health, a role, a royal title, a quest, slavery or age, set only disabled. A slave's backstory and traits do not disable its work types, but its skills can still be permanently disabled. skills[].permanentlyDisabled is also true when a disabled work tag is a disabling work tag of the skill. In the base game and the DLCs, only Shooting and Melee have such a tag, which is Violent. So a disabled Violent tag, for example from a pacifist gene or the medical specialist role, permanently disables these two skills, but not their work types. Other skills are disabled only when all of their work types are disabled. If a role or a health condition disables those work types, totallyDisabled is true and permanentlyDisabled is false. priority 1 is the highest. Vanilla uses priorities 1 to 4, and mods can add more. priority 0 means that the work type is not assigned. If a mod sets priorities by the hour or for each work giver, priority is the value that the game reports at the time of the call. For a humanlike pawn, priority is 3 for each assigned work type when useWorkPriorities is false. useWorkPriorities is the game-wide manual priorities setting. The reply omits useWorkPriorities and workPriorities when the pawn has no work settings. A prisoner has work settings but does not work. The reply omits job when the pawn has no current job. The reply omits skills, needs, hediffs and traits when they do not apply to the pawn. An empty list means that the pawn has none.")]
     public object GetPawnDetails(
         [ToolParameter(Description = "Optional pawn name, short name, or full name. It matches living pawns of any faction on all maps, in caravans and in travelling transporters")] string pawnName = null,
         [ToolParameter(Description = "Optional stable pawn id, the same value as the pawn's thing id, for example from rimworld/list_colonists")] string pawnId = null)
@@ -969,10 +1035,11 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Selection Semantics And Notifications", "List the current selection's actionable grouped gizmos using deterministic selection-scoped gizmo ids")]
-    [Tool("rimworld/list_selected_gizmos", Description = "List the current selection's actionable grouped gizmos using deterministic selection-scoped gizmo ids")]
-    public object ListSelectedGizmos()
+    [Tool("rimworld/list_selected_gizmos", Description = "List the current selection's actionable grouped gizmos using deterministic selection-scoped gizmo ids",
+        ResultDescription = "executable is true for a command. rimworld/execute_gizmo runs only commands. A gizmo that is not a command, such as the psyfocus bar or the hemogen slider, reacts to the mouse inside its own drawing. Use rimworld/get_ui_layout and rimworld/click_ui_target for it. owners lists at most five owners of a gizmo group. ownerCount counts all of them, and ownersOmitted counts the owners that are left out. The reply includes page.nextOffset when more gizmos remain.")]
+    public object ListSelectedGizmos([ToolParameter(Description = "Zero-based gizmo offset for paging")] int offset = 0)
     {
-        return InvokeAlias();
+        return InvokeAlias(Arguments((nameof(offset), offset)));
     }
 
     [ReadmeTool("Selection Semantics And Notifications", "Execute one grouped gizmo for the current selection by gizmo id returned from rimworld/list_selected_gizmos")]
@@ -990,7 +1057,8 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Selection Semantics And Notifications", "List current letter-stack entries with native letter ids, semantic letter content, and structured look-target metadata")]
-    [Tool("rimworld/list_letters", Description = "List current letter-stack entries with native letter ids, semantic letter content, and structured look-target metadata")]
+    [Tool("rimworld/list_letters", Description = "List current letter-stack entries with native letter ids, semantic letter content, and structured look-target metadata",
+        ResultDescription = "text is the letter text. For a letter that is not a choice letter, text is the mouseover text of the letter stack. choices lists the options of a choice letter. A Biotech growth moment has growthMoment instead. It lists passionChoices and traitChoices, which the player chooses in its own dialog, and choiceMade is true after the choice.")]
     public object ListLetters([ToolParameter(Description = "Maximum number of letters to return")] int limit = 40)
     {
         return InvokeAlias(Arguments((nameof(limit), limit)));
@@ -1065,6 +1133,16 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(pawnName), pawnName), (nameof(pawnId), pawnId)));
     }
 
+    [ReadmeTool("Camera And Screenshots", "Open the world view and select a world tile or the world object on it, for example to confirm a tile picker")]
+    [Tool("rimworld/select_world_tile", Description = "Open the world view and select a world tile, as a click on the world map does. Without a tile, select the tile of the current map. A tile picker, such as the Odyssey gravship destination, then confirms the tile with its Next button on the tile_picker surface of rimworld/get_ui_layout",
+        ResultDescription = "tile is the selected tile. objectsAtTile lists the world objects on the tile, such as a settlement. selectedObject is set when selectObject selected one of them. selection has the selected tile and objects, currentMapTile and tilePickerActive. rimworld/list_inspect_tabs then lists the world inspect tabs of the selection.")]
+    public object SelectWorldTile(
+        [ToolParameter(Description = "Optional tile as the game writes it, for example selection.currentMapTile of an earlier reply. Leave it empty for the tile of the current map")] string tile = null,
+        [ToolParameter(Description = "True to select the first selectable world object on the tile, such as a settlement or a caravan, instead of the tile")] bool selectObject = false)
+    {
+        return InvokeAlias(Arguments((nameof(tile), tile), (nameof(selectObject), selectObject)));
+    }
+
     [ReadmeTool("Camera And Screenshots", "Jump the camera to a map cell")]
     [Tool("rimworld/jump_camera_to_cell", Description = "Jump the camera to a map cell")]
     public object JumpCameraToCell(
@@ -1109,8 +1187,8 @@ public class RimBridgeTools
     [ReadmeTool("Camera And Screenshots", "Frame a requested map-cell rectangle plus optional margin cells at the current camera zoom, or at an explicit root size when provided")]
     [Tool("rimworld/frame_cell_rect", Description = "Frame a requested map-cell rectangle plus optional margin cells at the current camera zoom, or at an explicit root size when provided")]
     public object FrameCellRect(
-        [ToolParameter(Description = "Top-left cell x coordinate of the requested rectangle")] int x,
-        [ToolParameter(Description = "Top-left cell z coordinate of the requested rectangle")] int z,
+        [ToolParameter(Description = "South-west cell x coordinate of the requested rectangle. This is the cell with the lowest x and the lowest z")] int x,
+        [ToolParameter(Description = "South-west cell z coordinate of the requested rectangle. z grows north")] int z,
         [ToolParameter(Description = "Requested rectangle width in map cells")] int width = 1,
         [ToolParameter(Description = "Requested rectangle height in map cells")] int height = 1,
         [ToolParameter(Description = "Extra margin cells to add around the requested rectangle before framing and cropping")] int paddingCells = 4,
@@ -1122,8 +1200,8 @@ public class RimBridgeTools
     [ReadmeTool("Camera And Screenshots", "Center a requested map-cell rectangle plus optional margin cells at the current camera zoom, capture it, crop to the cell bounds, and restore the prior camera immediately after by default")]
     [Tool("rimworld/screenshot_cell_rect", Description = "Center a requested map-cell rectangle plus optional margin cells at the current camera zoom, capture it, crop to the cell bounds, and restore the prior camera immediately after by default")]
     public object ScreenshotCellRect(
-        [ToolParameter(Description = "Top-left cell x coordinate of the requested rectangle")] int x,
-        [ToolParameter(Description = "Top-left cell z coordinate of the requested rectangle")] int z,
+        [ToolParameter(Description = "South-west cell x coordinate of the requested rectangle. This is the cell with the lowest x and the lowest z")] int x,
+        [ToolParameter(Description = "South-west cell z coordinate of the requested rectangle. z grows north")] int z,
         [ToolParameter(Description = "Requested rectangle width in map cells")] int width = 1,
         [ToolParameter(Description = "Requested rectangle height in map cells")] int height = 1,
         [ToolParameter(Description = "Extra margin cells to add around the requested rectangle before framing and cropping")] int paddingCells = 4,
@@ -1165,10 +1243,11 @@ public class RimBridgeTools
         return InvokeAlias(Arguments((nameof(compatibleOnly), compatibleOnly), (nameof(offset), offset)));
     }
 
-    [ReadmeTool("Save/Load And Spawning", "Spawn a thing on the current map at a target cell")]
-    [Tool("rimworld/spawn_thing", Description = "Spawn a thing on the current map at a target cell")]
+    [ReadmeTool("Save/Load And Spawning", "Spawn a thing or a generated pawn on the current map at a target cell")]
+    [Tool("rimworld/spawn_thing", Description = "Spawn a thing or a generated pawn on the current map at a target cell",
+        ResultDescription = "The spawned thing. A thing made from stuff uses the default stuff of its def, and stuff reports it. A thing that can have a faction, such as a building, belongs to the player, as with the game's own debug spawner. An insect cocoon belongs to the insects. A thing that is larger than one cell must fit in the map, and the target cell is its center cell. A pawn also reports pawnKindDef, faction and factionIsPlayer. If a pawn race does not have exactly one pawn kind, the call fails. pawnKinds then lists the kinds of that race.")]
     public object SpawnThing(
-        [ToolParameter(Description = "ThingDef defName to spawn")] string defName,
+        [ToolParameter(Description = "ThingDef defName to spawn. A pawn race ThingDef or a PawnKindDef defName spawns a generated pawn with the kind's default faction.")] string defName,
         [ToolParameter(Description = "Target cell x coordinate")] int x,
         [ToolParameter(Description = "Target cell z coordinate")] int z,
         [ToolParameter(Description = "Optional stack count. Clamped to the thing's stack limit.")] int stackCount = 1)
@@ -1208,7 +1287,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Context Menus And Map Interaction", "Dispatch a live map click at a target pawn or cell and capture the resulting context menu when one remains open")]
-    [Tool("rimworld/open_context_menu", Description = "Dispatch a live map click at a target pawn or cell and capture the resulting context menu when one remains open")]
+    [Tool("rimworld/open_context_menu", Description = "Dispatch a live map click at a target pawn or cell and capture the resulting context menu when one remains open. The tool refuses while the world view is open, because the game would send the input to the world map")]
     public object OpenContextMenu(
         [ToolParameter(Description = "Optional target pawn name on the current map.")] string targetPawnName = null,
         [ToolParameter(Description = "Optional stable target pawn id from rimworld/list_colonists.")] string targetPawnId = null,
@@ -1223,7 +1302,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Context Menus And Map Interaction", "Dispatch a live map click interaction for the current pawn selection so vanilla and modded handlers see the same input path as a real click")]
-    [Tool("rimworld/right_click_cell", Description = "Dispatch a live map click interaction for the current pawn selection so vanilla and modded handlers see the same input path as a real click")]
+    [Tool("rimworld/right_click_cell", Description = "Dispatch a live map click interaction for the current pawn selection so vanilla and modded handlers see the same input path as a real click. The tool refuses while the world view is open, because the game would send the input to the world map")]
     public object RightClickCell(
         [ToolParameter(Description = "Optional target pawn name on the current map.")] string targetPawnName = null,
         [ToolParameter(Description = "Optional stable target pawn id from rimworld/list_colonists.")] string targetPawnId = null,
@@ -1237,7 +1316,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Context Menus And Map Interaction", "Dispatch a live map click at a current-map cell without requiring OS focus, using left, right, or middle mouse button and reporting before/after selection")]
-    [Tool("rimworld/click_cell", Description = "Dispatch a live map click at a current-map cell without requiring OS focus, using left, right, or middle mouse button and reporting before/after selection")]
+    [Tool("rimworld/click_cell", Description = "Dispatch a live map click at a current-map cell without requiring OS focus, using left, right, or middle mouse button and reporting before/after selection. The tool refuses while the world view is open, because the game would send the input to the world map")]
     public object ClickCell(
         [ToolParameter(Description = "Target cell x coordinate")] int x = 0,
         [ToolParameter(Description = "Target cell z coordinate")] int z = 0,
@@ -1249,7 +1328,7 @@ public class RimBridgeTools
     }
 
     [ReadmeTool("Context Menus And Map Interaction", "Dispatch a literal live map mouse drag from one current-map cell to another without requiring OS focus, using left, right, or middle mouse button")]
-    [Tool("rimworld/drag_cell", Description = "Dispatch a literal live map mouse drag from one current-map cell to another without requiring OS focus, publishing mouse position plus held/down/up button state so vanilla and modded input handlers see the gesture. Left drag can select, right drag can drive drafted formation targets, and middle drag can pan the camera.")]
+    [Tool("rimworld/drag_cell", Description = "Dispatch a literal live map mouse drag from one current-map cell to another without requiring OS focus, publishing mouse position plus held/down/up button state so vanilla and modded input handlers see the gesture. Left drag can select, right drag can drive drafted formation targets, and middle drag can pan the camera. The tool refuses while the world view is open, because the game would send the input to the world map")]
     public object DragCell(
         [ToolParameter(Description = "Start cell x coordinate")] int fromX = 0,
         [ToolParameter(Description = "Start cell z coordinate")] int fromZ = 0,

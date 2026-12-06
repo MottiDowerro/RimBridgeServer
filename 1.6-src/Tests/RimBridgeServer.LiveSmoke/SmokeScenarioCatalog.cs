@@ -16,7 +16,7 @@ internal sealed class SmokeScenarioDefinition
     public required SmokeScenarioRunner RunAsync { get; init; }
 }
 
-internal static class SmokeScenarioCatalog
+internal static partial class SmokeScenarioCatalog
 {
     public const string DebugGameLoadScenarioName = "debug-game-load";
     public const string DebugGamePauseOnLoadScenarioName = "debug-game-pause-on-load";
@@ -52,6 +52,12 @@ internal static class SmokeScenarioCatalog
     public const string WorldMainTabScenarioName = "world-main-tab";
     public const string RepeatedRowClickScenarioName = "repeated-row-click";
     public const string PawnAndPowerDetailsScenarioName = "pawn-and-power-details";
+    public const string SpawnPawnScenarioName = "spawn-pawn";
+    public const string ListPawnsScenarioName = "list-pawns";
+    public const string ListBuildingsScenarioName = "list-buildings";
+    public const string MapSummaryScenarioName = "map-summary";
+    public const string UiLayoutListingScenarioName = "ui-layout-listing";
+    public const string DlcPawnStatesScenarioName = "dlc-pawn-states";
     private const string SaveLoadRoundTripSaveName = "rimbridge_live_smoke_save_load_roundtrip";
     private const string SaveModCompatibilityFixtureName = "rimbridge_live_smoke_missing_mod_guard";
     private const string SaveModCompatibilityOverrideFixtureName = "rimbridge_live_smoke_missing_mod_override";
@@ -61,7 +67,16 @@ internal static class SmokeScenarioCatalog
     private const string RimBridgePackageId = "brrainz.rimbridgeserver";
     private const string RimBridgeSteamPackageId = "brrainz.rimbridgeserver_steam";
 
-    private static readonly IReadOnlyDictionary<string, SmokeScenarioDefinition> Definitions =
+    private static readonly IReadOnlyDictionary<string, SmokeScenarioDefinition> Definitions = WithRegressionScenarios(CoreDefinitions);
+
+    private static IReadOnlyDictionary<string, SmokeScenarioDefinition> WithRegressionScenarios(Dictionary<string, SmokeScenarioDefinition> definitions)
+    {
+        foreach (var (name, definition) in RegressionScenarios().Concat(UiScenarios()))
+            definitions.Add(name, definition);
+        return definitions;
+    }
+
+    private static Dictionary<string, SmokeScenarioDefinition> CoreDefinitions =>
         new Dictionary<string, SmokeScenarioDefinition>(StringComparer.Ordinal)
         {
             [DebugGameLoadScenarioName] = new SmokeScenarioDefinition
@@ -85,7 +100,7 @@ internal static class SmokeScenarioCatalog
             [DebugActionDiscoveryScenarioName] = new SmokeScenarioDefinition
             {
                 Name = DebugActionDiscoveryScenarioName,
-                Description = "Ensure a playable game exists, discover debug-action roots and children, then execute one low-side-effect direct leaf action by stable path.",
+                Description = "Ensure a playable game exists, discover debug-action roots and children, execute one low-side-effect direct leaf action by stable path, flip and restore one debug setting, and page through the children of the generated Spawn thing... submenu with rimworld/list_debug_action_children and rimworld/get_debug_action.",
                 RunAsync = RunDebugActionDiscoveryAsync
             },
             [DebugActionMapTargetScenarioName] = new SmokeScenarioDefinition
@@ -267,6 +282,42 @@ internal static class SmokeScenarioCatalog
                 Name = PawnAndPowerDetailsScenarioName,
                 Description = "Read every colonist with rimworld/get_pawn_details and check the skill levels against the base level, aptitude and disabled state. Place two adjacent batteries with god mode and verify that rimworld/list_power_nets reports one net with both batteries.",
                 RunAsync = RunPawnAndPowerDetailsAsync
+            },
+            [SpawnPawnScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = SpawnPawnScenarioName,
+                Description = "Spawn a Muffalo by its race ThingDef and a colonist by its PawnKindDef with rimworld/spawn_thing, and verify that both are generated pawns. Verify that the ambiguous Human race fails with a clear message instead of an exception.",
+                RunAsync = RunSpawnPawnAsync
+            },
+            [ListPawnsScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = ListPawnsScenarioName,
+                Description = "List every current-map pawn with rimworld/list_pawns, check that the colonists from rimworld/list_colonists come back as colonist or slave, spawn a Muffalo and find it with role animal, and verify that the role filter ignores case and rejects an unknown value without opening attention. Then build a prison cell with rimworld/spawn_thing, set its bed for prisoners through the bed gizmo and add a prisoner. Verify the roles and hostility of a prisoner, a prisoner in a prison break, a manhunter and visitors, then destroy the spawned things.",
+                RunAsync = RunListPawnsAsync
+            },
+            [ListBuildingsScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = ListBuildingsScenarioName,
+                Description = "Place a wall blueprint with god mode off and a finished wall with god mode on, then check that rimworld/list_buildings lists the wall and not the blueprint, that the defName, category and playerOnly filters hold, and that an offset past the end returns an empty page.",
+                RunAsync = RunListBuildingsAsync
+            },
+            [MapSummaryScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = MapSummaryScenarioName,
+                Description = "Read rimworld/get_map_summary with the game paused, check the tick against rimworld/get_game_info and the colonist count against rimworld/list_colonists, and check the ranges of the date, weather and wealth fields.",
+                RunAsync = RunMapSummaryAsync
+            },
+            [UiLayoutListingScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = UiLayoutListingScenarioName,
+                Description = "Open Dialog_AddPreferredName and Dialog_Options, and verify with rimworld/get_ui_layout that a Listing_Standard label is listed once and that the listing controls of the options dialog lie inside the window.",
+                RunAsync = RunUiLayoutListingAsync
+            },
+            [DlcPawnStatesScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = DlcPawnStatesScenarioName,
+                Description = "Needs Royalty, Ideology, Biotech and Anomaly. Make DLC pawn states with the game's debug actions: a pacifist gene, a recruited Knight, an enslaved villager, a child, a colony ghoul, a shambler, a hostile and a recruited lifter mech, each Ideology role, a bliss lobotomy, a newborn, a Pyromaniac trait that a FireTerror gene suppresses, a berserk colonist and a slave rebellion. The roles and the hediff come from the debug option dialog, which the scenario drives with rimworld/get_ui_layout and rimworld/click_ui_target. Verify the roles and hostility of rimworld/list_pawns, the disabled and permanently disabled work types and skills, the suppressed traits and the identity of rimworld/get_pawn_details and the role counts of rimworld/get_map_summary. Verify that rimworld/set_draft drafts the ghoul and finds the mech, that rimworld/execute_gizmo refuses the hemogen bar, and that the child's growth moment letter has plain text and growthMoment. Then destroy the spawned pawns.",
+                RunAsync = RunDlcPawnStatesAsync
             }
         };
 
@@ -533,6 +584,35 @@ internal static class SmokeScenarioCatalog
         if (JsonNodeHelpers.ReadBoolean(restoreSetting.StructuredContent, "value") != originalSettingValue)
             throw new InvalidOperationException($"Debug setting '{settingPath}' did not restore its original value.");
 
+        // A generated submenu can hold thousands of children, so both child lists page within the response budget.
+        const string largeMenuPath = "Actions\\Spawn thing...";
+        var seenPaths = new HashSet<string>(StringComparer.Ordinal);
+        int? childOffset = 0;
+        var childTotal = 0;
+        for (var pageIndex = 0; pageIndex < 3 && childOffset.HasValue; pageIndex++)
+        {
+            var childPage = await context.CallGameToolAsync($"debug_actions.large_menu_page_{pageIndex}", "rimworld/list_debug_action_children", new { path = largeMenuPath, offset = childOffset.Value }, cancellationToken);
+            context.EnsureSucceeded(childPage, $"Listing the children of '{largeMenuPath}' from offset {childOffset.Value}");
+            if (childPage.StructuredContent?.ToJsonString().Length > 48000)
+                throw new InvalidOperationException($"A page of '{largeMenuPath}' must stay within the response budget, not {childPage.StructuredContent?.ToJsonString().Length} characters.");
+            childTotal = JsonNodeHelpers.ReadInt32(childPage.StructuredContent, "childCount") ?? 0;
+            if (JsonNodeHelpers.ReadInt32(childPage.StructuredContent, "page", "total") != childTotal || JsonNodeHelpers.ReadInt32(childPage.StructuredContent, "page", "offset") != childOffset)
+                throw new InvalidOperationException($"page.total must equal childCount and page.offset the requested offset: {childPage.StructuredContent?["page"]?.ToJsonString()}");
+            var pageChildren = JsonNodeHelpers.ReadArray(childPage.StructuredContent, "children");
+            if (pageChildren.Count == 0 || pageChildren.Any(child => seenPaths.Add(ReadRequiredString(child, "path")) == false))
+                throw new InvalidOperationException($"Each page of '{largeMenuPath}' must list new children: {childPage.StructuredContent?["page"]?.ToJsonString()}");
+            childOffset = JsonNodeHelpers.ReadInt32(childPage.StructuredContent, "page", "nextOffset");
+            if (pageIndex == 0 && childOffset == null)
+                throw new InvalidOperationException($"'{largeMenuPath}' must need more than one page: {childPage.StructuredContent?["page"]?.ToJsonString()}");
+        }
+
+        var lastChild = await context.CallGameToolAsync("debug_actions.large_menu_last", "rimworld/get_debug_action", new { path = largeMenuPath, offset = childTotal - 1 }, cancellationToken);
+        context.EnsureSucceeded(lastChild, $"Reading the last child of '{largeMenuPath}' with rimworld/get_debug_action");
+        if (JsonNodeHelpers.ReadArray(lastChild.StructuredContent, "children").Count != 1
+            || JsonNodeHelpers.ReadInt32(lastChild.StructuredContent, "childCount") != childTotal
+            || JsonNodeHelpers.ReadInt32(lastChild.StructuredContent, "page", "nextOffset") != null)
+            throw new InvalidOperationException($"get_debug_action must page the children too and return only the last child at offset {childTotal - 1}: {lastChild.StructuredContent?["page"]?.ToJsonString()}");
+
         context.SetSummaryValue("outputRootPath", outputRootPath);
         context.SetSummaryValue("executedPath", executablePath);
         context.SetSummaryValue("settingsRootPath", settingsRootPath);
@@ -766,6 +846,7 @@ internal static class SmokeScenarioCatalog
                 throw new InvalidOperationException("The restored mod did not return to its original active load-order index.");
 
             restoreReached = true;
+            await RunModReorderDownCheckAsync(context, cancellationToken);
 
             context.SetSummaryValue("modId", targetModId);
             context.SetSummaryValue("packageId", targetPackageId);
@@ -1323,15 +1404,8 @@ internal static class SmokeScenarioCatalog
         }, cancellationToken);
         context.EnsureSucceeded(openMainTab, "Opening the Work main tab before capturing UI layout");
 
-        var initialLayout = await context.CallGameToolAsync("ui_layout.capture_initial", "rimworld/get_ui_layout", new
-        {
-            surfaceId = "main-tab:Work",
-            timeoutMs = 3000
-        }, cancellationToken);
-        context.EnsureSucceeded(initialLayout, "Capturing the initial Work main-tab layout");
-
-        var surface = ResolveUiLayoutSurface(initialLayout.StructuredContent, "main-tab:Work");
-        var checkbox = ResolveUiLayoutElement(surface, "checkbox");
+        var (surface, checkbox) = await CaptureWorkTabCheckboxAsync(context, "ui_layout.capture_initial", "Capturing the initial Work main-tab layout", cancellationToken);
+        AssertNoDuplicateLabels(surface);
         var initialTargetId = ReadRequiredString(checkbox, "targetId");
         var initialChecked = JsonNodeHelpers.ReadBoolean(checkbox, "isChecked");
         if (!initialChecked.HasValue)
@@ -1385,15 +1459,7 @@ internal static class SmokeScenarioCatalog
         }, cancellationToken);
         context.EnsureSucceeded(clickCheckbox, $"Clicking UI target '{initialTargetId}'");
 
-        var toggledLayout = await context.CallGameToolAsync("ui_layout.capture_toggled", "rimworld/get_ui_layout", new
-        {
-            surfaceId = "main-tab:Work",
-            timeoutMs = 3000
-        }, cancellationToken);
-        context.EnsureSucceeded(toggledLayout, "Capturing the Work main-tab layout after clicking the checkbox");
-
-        var toggledSurface = ResolveUiLayoutSurface(toggledLayout.StructuredContent, "main-tab:Work");
-        var toggledCheckbox = ResolveUiLayoutElement(toggledSurface, "checkbox");
+        var (_, toggledCheckbox) = await CaptureWorkTabCheckboxAsync(context, "ui_layout.capture_toggled", "Capturing the Work main-tab layout after clicking the checkbox", cancellationToken);
         var toggledChecked = JsonNodeHelpers.ReadBoolean(toggledCheckbox, "isChecked");
         if (!toggledChecked.HasValue)
             throw new InvalidOperationException("The toggled Work-tab checkbox did not expose a boolean checked state.");
@@ -1408,15 +1474,7 @@ internal static class SmokeScenarioCatalog
         }, cancellationToken);
         context.EnsureSucceeded(restoreCheckbox, $"Restoring UI target '{restoreTargetId}' to its original state");
 
-        var restoredLayout = await context.CallGameToolAsync("ui_layout.capture_restored", "rimworld/get_ui_layout", new
-        {
-            surfaceId = "main-tab:Work",
-            timeoutMs = 3000
-        }, cancellationToken);
-        context.EnsureSucceeded(restoredLayout, "Capturing the Work main-tab layout after restoring the checkbox");
-
-        var restoredSurface = ResolveUiLayoutSurface(restoredLayout.StructuredContent, "main-tab:Work");
-        var restoredCheckbox = ResolveUiLayoutElement(restoredSurface, "checkbox");
+        var (_, restoredCheckbox) = await CaptureWorkTabCheckboxAsync(context, "ui_layout.capture_restored", "Capturing the Work main-tab layout after restoring the checkbox", cancellationToken);
         var restoredChecked = JsonNodeHelpers.ReadBoolean(restoredCheckbox, "isChecked");
         if (restoredChecked != initialChecked)
             throw new InvalidOperationException("Restoring the Work-tab checkbox did not return it to the original checked state.");
@@ -1461,16 +1519,16 @@ internal static class SmokeScenarioCatalog
 
         context.SetSummaryValue("uiTargetId", initialTargetId);
         context.SetSummaryValue("checkboxSource", ReadRequiredString(checkbox, "source"));
-        context.SetScenarioData("initialLayout", initialLayout.StructuredContent);
+        context.SetScenarioData("initialCheckbox", checkbox);
         context.SetScenarioData("setUiHover", setUiHover.StructuredContent);
         context.SetScenarioData("hoveredTargets", hoveredTargets.StructuredContent);
         context.SetScenarioData("clippedScreenshot", clippedScreenshot.StructuredContent);
         context.SetScenarioData("clearUiHover", clearUiHover.StructuredContent);
         context.SetScenarioData("clearedHoverTargets", clearedHoverTargets.StructuredContent);
         context.SetScenarioData("clickCheckbox", clickCheckbox.StructuredContent);
-        context.SetScenarioData("toggledLayout", toggledLayout.StructuredContent);
+        context.SetScenarioData("toggledCheckbox", toggledCheckbox);
         context.SetScenarioData("restoreCheckbox", restoreCheckbox.StructuredContent);
-        context.SetScenarioData("restoredLayout", restoredLayout.StructuredContent);
+        context.SetScenarioData("restoredCheckbox", restoredCheckbox);
         context.SetScenarioData("setPawnHover", setPawnHover.StructuredContent);
         context.SetScenarioData("mapHoverTargets", mapHoverTargets.StructuredContent);
         context.SetScenarioData("clearPawnHover", clearPawnHover.StructuredContent);
@@ -3488,6 +3546,10 @@ internal static class SmokeScenarioCatalog
         Exception? scenarioError = null;
         try
         {
+            // The metal tiles need Smithing. The Architect lists and applies only designators that the game shows,
+            // and god mode shows all of them.
+            await EnsureGodModeAsync(context, "architect_floor.enable_god_mode_for_listing", true, cancellationToken);
+
             var categories = await context.CallGameToolAsync("architect_floor.list_categories", "rimworld/list_architect_categories", new
             {
                 includeHidden = false,
@@ -3595,6 +3657,8 @@ internal static class SmokeScenarioCatalog
                     ],
                     cancellationToken);
             }
+
+            await RunDropdownChildChecksAsync(context, floorsCategoryId, designatorArray, dropdownParentId, dropdownFloorDesignatorId, floorRect, colonists.StructuredContent, cancellationToken);
 
             context.SetSummaryValue("floorsCategoryId", floorsCategoryId);
             context.SetSummaryValue("dropdownParentId", dropdownParentId);
@@ -4041,18 +4105,31 @@ internal static class SmokeScenarioCatalog
             if (!string.Equals(JsonNodeHelpers.ReadString(setZoneTarget.StructuredContent, "zone", "id"), createdZoneId, StringComparison.Ordinal))
                 throw new InvalidOperationException("set_zone_target did not report the expected zone id.");
 
-            var secondZoneRect = await FindAcceptedArchitectPlacementCellAsync(
-                context,
-                "architect_state.find_second_zone_rect",
-                stockpileDesignatorId,
-                colonists.StructuredContent,
-                zoneCandidateSet,
-                cancellationToken,
-                width: 2,
-                height: 2,
-                minRadius: 36,
-                maxRadius: 52,
-                preflightAsync: RectangleHasNoZoneAsync);
+            // A target zone grows as in the game: by unzoned cells that connect to it. So the second rectangle
+            // touches the 3x2 stockpile on one side.
+            (int X, int Z)? adjacentRect = null;
+            foreach (var (dx, dz) in new[] { (3, 0), (-2, 0), (0, 2), (0, -2) })
+            {
+                var candidate = (X: firstZoneRect.X + dx, Z: firstZoneRect.Z + dz);
+                if (!await RectangleHasNoZoneAsync(context, candidate.X, candidate.Z, 2, 2, cancellationToken))
+                    continue;
+                var dryRun = await context.CallGameToolAsync($"architect_state.dry_run_adjacent_{dx}_{dz}", "rimworld/apply_architect_designator", new
+                {
+                    designatorId = stockpileDesignatorId,
+                    x = candidate.X,
+                    z = candidate.Z,
+                    width = 2,
+                    height = 2,
+                    dryRun = true
+                }, cancellationToken);
+                if (dryRun.Success && JsonNodeHelpers.ReadInt32(dryRun.StructuredContent, "acceptedCellCount") == 4)
+                {
+                    adjacentRect = candidate;
+                    break;
+                }
+            }
+
+            var secondZoneRect = adjacentRect ?? throw new InvalidOperationException($"No 2x2 rectangle next to the stockpile at ({firstZoneRect.X}, {firstZoneRect.Z}) accepts the stockpile designator.");
             zoneRects = (firstZoneRect, secondZoneRect);
 
             var expandZonePlacement = await context.CallGameToolAsync("architect_state.expand_existing_zone", "rimworld/apply_architect_designator", new
@@ -4841,16 +4918,35 @@ internal static class SmokeScenarioCatalog
         throw new InvalidOperationException($"Could not find UI layout surface '{surfaceTargetId}'.");
     }
 
-    private static JsonNode? ResolveUiLayoutElement(JsonNode? surface, string kind)
+    // The Work tab draws its checkbox last. With the row and column labels of its cells, the layout can need two pages.
+    private static async Task<(JsonNode? Surface, JsonNode Checkbox)> CaptureWorkTabCheckboxAsync(SmokeScenarioContext context, string step, string action, CancellationToken cancellationToken)
     {
-        var elements = JsonNodeHelpers.ReadArray(surface, "elements");
-        foreach (var element in elements)
+        JsonNode? firstSurface = null;
+        var offset = 0;
+        for (var page = 0; page < 10; page++)
         {
-            if (string.Equals(JsonNodeHelpers.ReadString(element, "kind"), kind, StringComparison.Ordinal))
-                return element;
+            var layout = await context.CallGameToolAsync(page == 0 ? step : $"{step}_page{page}", "rimworld/get_ui_layout", new
+            {
+                surfaceId = "main-tab:Work",
+                timeoutMs = 3000,
+                offset
+            }, cancellationToken);
+            context.EnsureSucceeded(layout, action);
+
+            var surface = ResolveUiLayoutSurface(layout.StructuredContent, "main-tab:Work");
+            firstSurface ??= surface;
+            var checkbox = JsonNodeHelpers.ReadArray(surface, "elements")
+                .FirstOrDefault(element => string.Equals(JsonNodeHelpers.ReadString(element, "kind"), "checkbox", StringComparison.Ordinal));
+            if (checkbox != null)
+                return (firstSurface, checkbox);
+
+            var next = JsonNodeHelpers.ReadDouble(layout.StructuredContent, "page", "nextOffset");
+            if (!next.HasValue)
+                break;
+            offset = (int)next.Value;
         }
 
-        throw new InvalidOperationException($"Could not find a UI layout element of kind '{kind}'.");
+        throw new InvalidOperationException("Could not find a UI layout element of kind 'checkbox' in the Work tab.");
     }
 
     private static string ResolveArchitectBuildDesignatorId(IReadOnlyList<JsonNode?> designators, string buildableDefName, bool requireDropdownChild = false)
@@ -5664,8 +5760,16 @@ internal static class SmokeScenarioCatalog
 
         var colonists = await context.CallGameToolAsync("map_left_click.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
         context.EnsureSucceeded(colonists, "Listing current-map colonists");
-        var colonist = JsonNodeHelpers.ReadArray(colonists.StructuredContent, "colonists").FirstOrDefault()
-            ?? throw new InvalidOperationException("The map click scenario needs a current-map colonist.");
+        // A click selects the first selectable thing of the cell. A pet often stands on its owner's cell at the
+        // start, so the scenario clicks a colonist that is alone on its cell.
+        var allPawns = await context.CallGameToolAsync("map_left_click.list_pawns", "rimworld/list_pawns", new { }, cancellationToken);
+        context.EnsureSucceeded(allPawns, "Listing current-map pawns");
+        var pawnsByCell = JsonNodeHelpers.ReadArray(allPawns.StructuredContent, "pawns")
+            .GroupBy(row => CellKey(JsonNodeHelpers.ReadInt32(row, "position", "x") ?? -1, JsonNodeHelpers.ReadInt32(row, "position", "z") ?? -1))
+            .ToDictionary(group => group.Key, group => group.Count(), StringComparer.Ordinal);
+        var colonist = JsonNodeHelpers.ReadArray(colonists.StructuredContent, "colonists")
+            .FirstOrDefault(candidate => pawnsByCell.GetValueOrDefault(CellKey(JsonNodeHelpers.ReadInt32(candidate, "position", "x") ?? -1, JsonNodeHelpers.ReadInt32(candidate, "position", "z") ?? -1)) == 1)
+            ?? throw new InvalidOperationException("The map click scenario needs a current-map colonist that is alone on its cell.");
         var pawnId = JsonNodeHelpers.ReadString(colonist, "pawnId");
         var x = JsonNodeHelpers.ReadInt32(colonist, "position", "x") ?? throw new InvalidOperationException("The colonist has no x position.");
         var z = JsonNodeHelpers.ReadInt32(colonist, "position", "z") ?? throw new InvalidOperationException("The colonist has no z position.");
@@ -5697,8 +5801,9 @@ internal static class SmokeScenarioCatalog
 
         var colonists = await context.CallGameToolAsync("map_shift_queue.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
         context.EnsureSucceeded(colonists, "Listing current-map colonists");
-        var colonist = JsonNodeHelpers.ReadArray(colonists.StructuredContent, "colonists").FirstOrDefault()
-            ?? throw new InvalidOperationException("The queued-order scenario needs a current-map colonist.");
+        // The game does not draft a downed colonist.
+        var colonist = JsonNodeHelpers.ReadArray(colonists.StructuredContent, "colonists").FirstOrDefault(candidate => JsonNodeHelpers.ReadBoolean(candidate, "downed") != true)
+            ?? throw new InvalidOperationException("The queued-order scenario needs a current-map colonist who is not downed.");
         var pawnId = JsonNodeHelpers.ReadString(colonist, "pawnId");
         var x = JsonNodeHelpers.ReadInt32(colonist, "position", "x") ?? throw new InvalidOperationException("The colonist has no x position.");
         var z = JsonNodeHelpers.ReadInt32(colonist, "position", "z") ?? throw new InvalidOperationException("The colonist has no z position.");
@@ -5813,6 +5918,8 @@ internal static class SmokeScenarioCatalog
         if (colonistNodes.Count == 0)
             throw new InvalidOperationException("The debug game must have at least one colonist.");
 
+        var traitCount = 0;
+        var workerCount = 0;
         foreach (var colonist in colonistNodes)
         {
             var pawnId = ReadRequiredString(colonist, "pawnId");
@@ -5830,7 +5937,37 @@ internal static class SmokeScenarioCatalog
                 if (JsonNodeHelpers.ReadInt32(skill, "level") != expected)
                     throw new InvalidOperationException($"Skill '{JsonNodeHelpers.ReadString(skill, "defName")}' of '{pawnId}' must have level {expected}: {skill?.ToJsonString()}");
             }
+
+            var workPriorities = JsonNodeHelpers.ReadArray(details.StructuredContent, "workPriorities");
+            if (workPriorities.Count > 0 != (JsonNodeHelpers.ReadBoolean(details.StructuredContent, "useWorkPriorities") != null))
+                throw new InvalidOperationException($"Colonist '{pawnId}' must report both workPriorities and useWorkPriorities, or neither.");
+            if (workPriorities.Count > 0)
+                workerCount++;
+
+            foreach (var work in workPriorities)
+            {
+                var priority = JsonNodeHelpers.ReadInt32(work, "priority") ?? throw new InvalidOperationException($"A work type of '{pawnId}' has no priority.");
+                if (priority < 0 || JsonNodeHelpers.ReadBoolean(work, "disabled") == true && priority != 0)
+                    throw new InvalidOperationException($"Work type '{JsonNodeHelpers.ReadString(work, "defName")}' of '{pawnId}' must have priority 0 or higher, and 0 when disabled: {work?.ToJsonString()}");
+                if (JsonNodeHelpers.ReadBoolean(work, "visible") == null)
+                    throw new InvalidOperationException($"Work type '{JsonNodeHelpers.ReadString(work, "defName")}' of '{pawnId}' must report visible: {work?.ToJsonString()}");
+                var permanentlyDisabled = JsonNodeHelpers.ReadBoolean(work, "permanentlyDisabled");
+                if (permanentlyDisabled == null || permanentlyDisabled == true && JsonNodeHelpers.ReadBoolean(work, "disabled") != true)
+                    throw new InvalidOperationException($"Work type '{JsonNodeHelpers.ReadString(work, "defName")}' of '{pawnId}' must report permanentlyDisabled, and be disabled when it is permanently disabled: {work?.ToJsonString()}");
+            }
+
+            foreach (var trait in JsonNodeHelpers.ReadArray(details.StructuredContent, "traits"))
+            {
+                if (string.IsNullOrEmpty(JsonNodeHelpers.ReadString(trait, "defName")) || JsonNodeHelpers.ReadInt32(trait, "degree") == null)
+                    throw new InvalidOperationException($"A trait of '{pawnId}' must have defName and degree: {trait?.ToJsonString()}");
+                traitCount++;
+            }
         }
+
+        if (traitCount == 0)
+            throw new InvalidOperationException("At least one colonist of the debug game must report a trait.");
+        if (workerCount == 0)
+            throw new InvalidOperationException("At least one colonist of the debug game must report work priorities.");
 
         var firstId = ReadRequiredString(colonistNodes[0], "pawnId");
         var byName = await context.CallGameToolAsync("pawn_power.details_by_name", "rimworld/get_pawn_details", new { pawnName = ReadRequiredString(colonistNodes[0], "name") }, cancellationToken);
@@ -5849,6 +5986,9 @@ internal static class SmokeScenarioCatalog
         var originalGodMode = JsonNodeHelpers.ReadBoolean(designatorState.StructuredContent, "godMode") == true;
         try
         {
+            // The battery needs the Electricity research. The Architect lists only what the game shows, and god mode
+            // shows everything.
+            await EnsureGodModeAsync(context, "pawn_power.enable_god_mode_for_listing", true, cancellationToken);
             var categories = await context.CallGameToolAsync("pawn_power.list_categories", "rimworld/list_architect_categories", new { includeHidden = false, includeEmpty = false }, cancellationToken);
             context.EnsureSucceeded(categories, "Listing architect categories");
             var designators = await context.CallGameToolAsync("pawn_power.list_designators", "rimworld/list_architect_designators", new
@@ -5917,6 +6057,1115 @@ internal static class SmokeScenarioCatalog
         finally
         {
             await EnsureGodModeAsync(context, "pawn_power.restore_god_mode", originalGodMode, cancellationToken);
+        }
+    }
+
+    private static async Task RunSpawnPawnAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("spawn_pawn.wait_for_long_event_idle", cancellationToken);
+
+        var colonists = await context.CallGameToolAsync("spawn_pawn.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
+        context.EnsureSucceeded(colonists, "Listing current-map colonists");
+        var origin = ResolveColonistSearchOrigin(colonists.StructuredContent);
+
+        async Task<(int X, int Z)> FindStandableCellAsync(string step)
+        {
+            var found = await context.CallGameToolAsync(step, "rimworld/find_random_cell_near", new
+            {
+                x = origin.X,
+                z = origin.Z,
+                startingSearchRadius = 3,
+                maxSearchRadius = 15,
+                requireStandable = true,
+                requireNoImpassableThings = true
+            }, cancellationToken);
+            context.EnsureSucceeded(found, "Finding a standable cell near the colonists");
+            return (JsonNodeHelpers.ReadInt32(found.StructuredContent, "cell", "x") ?? throw new InvalidOperationException("No cell x."),
+                JsonNodeHelpers.ReadInt32(found.StructuredContent, "cell", "z") ?? throw new InvalidOperationException("No cell z."));
+        }
+
+        async Task<JsonNode?> SpawnPawnAsync(string defName, bool expectedAnimal, bool expectedPlayerFaction)
+        {
+            var cell = await FindStandableCellAsync($"spawn_pawn.find_cell_{defName}");
+            var spawn = await context.CallGameToolAsync($"spawn_pawn.spawn_{defName}", "rimworld/spawn_thing", new { defName, x = cell.X, z = cell.Z }, cancellationToken);
+            context.EnsureSucceeded(spawn, $"Spawning '{defName}' with rimworld/spawn_thing");
+            var thingId = ReadRequiredString(spawn.StructuredContent, "thingId");
+            var details = await context.CallGameToolAsync($"spawn_pawn.details_{defName}", "rimworld/get_pawn_details", new { pawnId = thingId }, cancellationToken);
+            context.EnsureSucceeded(details, $"Reading the spawned '{defName}' as a pawn");
+            if (JsonNodeHelpers.ReadBoolean(details.StructuredContent, "pawn", "animal") != expectedAnimal
+                || JsonNodeHelpers.ReadBoolean(details.StructuredContent, "pawn", "factionIsPlayer") != expectedPlayerFaction
+                || JsonNodeHelpers.ReadBoolean(details.StructuredContent, "pawn", "spawned") != true)
+                throw new InvalidOperationException($"The spawned '{defName}' must be a spawned pawn with animal={expectedAnimal} and factionIsPlayer={expectedPlayerFaction}: {details.StructuredContent?["pawn"]?.ToJsonString()}");
+            return spawn.StructuredContent;
+        }
+
+        await SpawnPawnAsync("Muffalo", expectedAnimal: true, expectedPlayerFaction: false);
+        await SpawnPawnAsync("Colonist", expectedAnimal: false, expectedPlayerFaction: true);
+
+        var humanCell = await FindStandableCellAsync("spawn_pawn.find_cell_Human");
+        var human = await context.CallGameToolAsync("spawn_pawn.spawn_Human", "rimworld/spawn_thing", new { defName = "Human", x = humanCell.X, z = humanCell.Z }, cancellationToken);
+        await AssertNoOpenAttentionAsync(context, "spawn_pawn.attention_Human", "Spawning the ambiguous Human race", cancellationToken);
+        var kinds = JsonNodeHelpers.ReadArray(human.StructuredContent, "pawnKinds");
+        // The operation completes. The reply's own success field reports that nothing was spawned.
+        if (JsonNodeHelpers.ReadBoolean(human.StructuredContent, "success") != false
+            || !string.IsNullOrEmpty(JsonNodeHelpers.ReadString(human.StructuredContent, "exception"))
+            || !kinds.Any(kind => kind?.GetValue<string>() == "Colonist"))
+            throw new InvalidOperationException($"Spawning the Human race must fail without an exception and list its pawn kinds, including Colonist: {human.StructuredContent?.ToJsonString()}");
+    }
+
+    private static async Task RunListPawnsAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("list_pawns.wait_for_long_event_idle", cancellationToken);
+
+        var colonists = await context.CallGameToolAsync("list_pawns.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
+        context.EnsureSucceeded(colonists, "Listing current-map colonists");
+        var colonistNodes = JsonNodeHelpers.ReadArray(colonists.StructuredContent, "colonists");
+        if (colonistNodes.Count == 0)
+            throw new InvalidOperationException("The debug game must have at least one colonist.");
+
+        async Task<(List<JsonNode?> Rows, int Total)> ListRoleAsync(string step, string role)
+        {
+            var rows = new List<JsonNode?>();
+            int? offset = 0;
+            var total = 0;
+            while (offset.HasValue)
+            {
+                var reply = await context.CallGameToolAsync($"{step}_{offset.Value}", "rimworld/list_pawns", new { role, offset = offset.Value }, cancellationToken);
+                context.EnsureSucceeded(reply, $"Listing pawns with role '{role}' from offset {offset.Value}");
+                rows.AddRange(JsonNodeHelpers.ReadArray(reply.StructuredContent, "pawns"));
+                total = JsonNodeHelpers.ReadInt32(reply.StructuredContent, "page", "total") ?? throw new InvalidOperationException("list_pawns must report page.total.");
+                offset = JsonNodeHelpers.ReadInt32(reply.StructuredContent, "page", "nextOffset");
+            }
+
+            if (rows.Count != total || rows.Any(row => JsonNodeHelpers.ReadString(row, "role") != role))
+                throw new InvalidOperationException($"The role filter '{role}' must return only that role and page.total rows: {rows.Count} of {total}.");
+            return (rows, total);
+        }
+
+        var all = await context.CallGameToolAsync("list_pawns.all", "rimworld/list_pawns", new { }, cancellationToken);
+        context.EnsureSucceeded(all, "Listing every current-map pawn");
+        if ((JsonNodeHelpers.ReadInt32(all.StructuredContent, "page", "total") ?? 0) < colonistNodes.Count)
+            throw new InvalidOperationException($"list_pawns must list at least the {colonistNodes.Count} colonists: {all.StructuredContent?["page"]?.ToJsonString()}");
+
+        // list_colonists lists colony slaves too, and list_pawns reports those as slave.
+        var (colonistRows, colonistTotal) = await ListRoleAsync("list_pawns.role_colonist", "colonist");
+        var (slaveRows, slaveTotal) = await ListRoleAsync("list_pawns.role_slave", "slave");
+        // list_colonists lists spawned pawns. list_pawns also lists a colonist that a building holds, with heldBy.
+        var spawnedColonistsAndSlaves = colonistRows.Concat(slaveRows).Count(row => JsonNodeHelpers.GetPath(row, "heldBy") == null);
+        if (spawnedColonistsAndSlaves != colonistNodes.Count)
+            throw new InvalidOperationException($"The spawned colonists plus slaves must equal the list_colonists count {colonistNodes.Count}: {spawnedColonistsAndSlaves} of {colonistTotal} and {slaveTotal}.");
+        foreach (var colonist in colonistNodes)
+        {
+            var pawnId = ReadRequiredString(colonist, "pawnId");
+            var row = colonistRows.Concat(slaveRows).FirstOrDefault(candidate => string.Equals(JsonNodeHelpers.ReadString(candidate, "pawnId"), pawnId, StringComparison.Ordinal))
+                ?? throw new InvalidOperationException($"list_pawns must list colonist '{pawnId}' as colonist or slave.");
+            if (JsonNodeHelpers.ReadBoolean(row, "factionIsPlayer") != true || JsonNodeHelpers.ReadInt32(row, "position", "x") == null)
+                throw new InvalidOperationException($"Colonist '{pawnId}' must have factionIsPlayer true and a position: {row?.ToJsonString()}");
+            if (JsonNodeHelpers.ReadBoolean(row, "hostileToPlayer") != false)
+                throw new InvalidOperationException($"Colonist '{pawnId}' must report hostileToPlayer false: {row?.ToJsonString()}");
+        }
+
+        var rowWithoutHostility = JsonNodeHelpers.ReadArray(all.StructuredContent, "pawns").FirstOrDefault(row => JsonNodeHelpers.ReadBoolean(row, "hostileToPlayer") == null);
+        if (rowWithoutHostility != null)
+            throw new InvalidOperationException($"Every list_pawns row must report hostileToPlayer: {rowWithoutHostility.ToJsonString()}");
+
+        var mixedCase = await context.CallGameToolAsync("list_pawns.role_colonist_mixed_case", "rimworld/list_pawns", new { role = "Colonist" }, cancellationToken);
+        context.EnsureSucceeded(mixedCase, "Listing pawns with role Colonist");
+        if (JsonNodeHelpers.ReadInt32(mixedCase.StructuredContent, "page", "total") != colonistTotal)
+            throw new InvalidOperationException($"The role filter must ignore case: {mixedCase.StructuredContent?["page"]?.ToJsonString()}");
+
+        await ListRoleAsync("list_pawns.role_prisoner", "prisoner");
+
+        var origin = ResolveColonistSearchOrigin(colonists.StructuredContent);
+        var cell = await context.CallGameToolAsync("list_pawns.find_cell", "rimworld/find_random_cell_near", new
+        {
+            x = origin.X,
+            z = origin.Z,
+            startingSearchRadius = 3,
+            maxSearchRadius = 15,
+            requireStandable = true,
+            requireNoImpassableThings = true
+        }, cancellationToken);
+        context.EnsureSucceeded(cell, "Finding a standable cell near the colonists");
+        var spawn = await context.CallGameToolAsync("list_pawns.spawn_muffalo", "rimworld/spawn_thing", new
+        {
+            defName = "Muffalo",
+            x = JsonNodeHelpers.ReadInt32(cell.StructuredContent, "cell", "x") ?? throw new InvalidOperationException("No cell x."),
+            z = JsonNodeHelpers.ReadInt32(cell.StructuredContent, "cell", "z") ?? throw new InvalidOperationException("No cell z.")
+        }, cancellationToken);
+        context.EnsureSucceeded(spawn, "Spawning a Muffalo with rimworld/spawn_thing");
+        var muffaloId = ReadRequiredString(spawn.StructuredContent, "thingId");
+
+        var (animalRows, _) = await ListRoleAsync("list_pawns.role_animal", "animal");
+        var muffalo = animalRows.FirstOrDefault(row => string.Equals(JsonNodeHelpers.ReadString(row, "pawnId"), muffaloId, StringComparison.Ordinal))
+            ?? throw new InvalidOperationException($"The animal filter must list the spawned Muffalo '{muffaloId}'.");
+        if (string.IsNullOrEmpty(JsonNodeHelpers.ReadString(muffalo, "name")) || JsonNodeHelpers.ReadString(muffalo, "kindDef") != "Muffalo")
+            throw new InvalidOperationException($"The Muffalo row must have a name and kindDef Muffalo: {muffalo.ToJsonString()}");
+
+        var unknown = await context.CallGameToolAsync("list_pawns.role_unknown", "rimworld/list_pawns", new { role = "wizard" }, cancellationToken);
+        await AssertNoOpenAttentionAsync(context, "list_pawns.attention_role_unknown", "Listing pawns with an unknown role", cancellationToken);
+        if (JsonNodeHelpers.ReadBoolean(unknown.StructuredContent, "success") != false
+            || (JsonNodeHelpers.ReadString(unknown.StructuredContent, "message") ?? string.Empty).Contains("colonist, prisoner, slave, animal, mech, hostile or other", StringComparison.Ordinal) == false)
+            throw new InvalidOperationException($"An unknown role must fail and name the valid roles: {unknown.StructuredContent?.ToJsonString()}");
+
+        await RunListPawnsHostilityAsync(context, origin, muffaloId, cancellationToken);
+    }
+
+    // A prisoner, a prison break, a manhunter and visitors. The game is paused, so the pawns stay where the checks expect them.
+    private static async Task RunListPawnsHostilityAsync(SmokeScenarioContext context, (int X, int Z) origin, string muffaloId, CancellationToken cancellationToken)
+    {
+        var state = await context.CallGameToolAsync("list_pawns.state", "rimworld/list_pawns", new { role = "colonist" }, cancellationToken);
+        context.EnsureSucceeded(state, "Reading the pause state");
+        var wasPaused = JsonNodeHelpers.ReadBoolean(state.StructuredContent, "state", "paused") == true;
+        var pause = await context.CallGameToolAsync("list_pawns.pause", "rimworld/pause_game", new { pause = true }, cancellationToken);
+        context.EnsureSucceeded(pause, "Pausing the game");
+
+        var spawned = new List<string> { muffaloId };
+        var stepIndex = 0;
+        string Step(string name) => $"list_pawns.{name}_{++stepIndex}";
+
+        async Task<Dictionary<string, JsonNode?>> RowsAsync()
+        {
+            var rows = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+            int? offset = 0;
+            while (offset.HasValue)
+            {
+                var reply = await context.CallGameToolAsync(Step("rows"), "rimworld/list_pawns", new { offset = offset.Value }, cancellationToken);
+                context.EnsureSucceeded(reply, $"Listing current-map pawns from offset {offset.Value}");
+                foreach (var row in JsonNodeHelpers.ReadArray(reply.StructuredContent, "pawns"))
+                    rows[ReadRequiredString(row, "pawnId")] = row;
+                offset = JsonNodeHelpers.ReadInt32(reply.StructuredContent, "page", "nextOffset");
+            }
+
+            return rows;
+        }
+
+        static void ExpectRow(JsonNode? row, string role, bool hostileToPlayer, string pawn)
+        {
+            if (JsonNodeHelpers.ReadString(row, "role") != role || JsonNodeHelpers.ReadBoolean(row, "hostileToPlayer") != hostileToPlayer)
+                throw new InvalidOperationException($"{pawn} must have role {role} and hostileToPlayer {hostileToPlayer}: {row?.ToJsonString()}");
+        }
+
+        async Task<string> SpawnBuildingAsync(string defName, int x, int z)
+        {
+            var spawn = await context.CallGameToolAsync(Step($"spawn_{defName}"), "rimworld/spawn_thing", new { defName, x, z }, cancellationToken);
+            context.EnsureSucceeded(spawn, $"Spawning '{defName}' with rimworld/spawn_thing");
+            await AssertNoOpenAttentionAsync(context, Step($"attention_{defName}"), $"Spawning '{defName}'", cancellationToken);
+            // The building needs a material and the player's faction. Colonists, prisoners and the debug actions use only player beds.
+            if (string.IsNullOrEmpty(JsonNodeHelpers.ReadString(spawn.StructuredContent, "stuff")) || JsonNodeHelpers.ReadBoolean(spawn.StructuredContent, "factionIsPlayer") != true)
+                throw new InvalidOperationException($"A spawned {defName} must have a stuff and belong to the player: {spawn.StructuredContent?.ToJsonString()}");
+            var thingId = ReadRequiredString(spawn.StructuredContent, "thingId");
+            spawned.Add(thingId);
+            return thingId;
+        }
+
+        async Task PawnActionAsync(string pawnId, string path)
+        {
+            var execution = await context.CallGameToolAsync(Step("debug_action"), "rimworld/execute_debug_action", new { path, pawnId }, cancellationToken);
+            context.EnsureSucceeded(execution, $"Running the debug action '{path}' on pawn '{pawnId}'");
+        }
+
+        (int X, int Z)? corner = null;
+        try
+        {
+            // A prison cell needs a closed room. The game refuses prisoner beds outdoors, and a prison break needs a door to an exit.
+            var occupied = (await RowsAsync()).Values
+                .Select(row => CellKey(JsonNodeHelpers.ReadInt32(row, "position", "x") ?? -1, JsonNodeHelpers.ReadInt32(row, "position", "z") ?? -1))
+                .ToHashSet(StringComparer.Ordinal);
+            for (var attempt = 0; attempt < 20 && corner == null; attempt++)
+            {
+                var found = await context.CallGameToolAsync(Step("find_room_cell"), "rimworld/find_random_cell_near", new
+                {
+                    x = origin.X,
+                    z = origin.Z,
+                    startingSearchRadius = 6,
+                    maxSearchRadius = 30,
+                    width = 3,
+                    height = 4,
+                    requireStandable = true,
+                    requireNoImpassableThings = true
+                }, cancellationToken);
+                context.EnsureSucceeded(found, "Finding a free 3 by 4 footprint near the colonists");
+                var cells = JsonNodeHelpers.ReadArray(found.StructuredContent, "footprint", "cells")
+                    .Select(cell => CellKey(JsonNodeHelpers.ReadInt32(cell, "x") ?? -1, JsonNodeHelpers.ReadInt32(cell, "z") ?? -1));
+                if (cells.Any(occupied.Contains) == false)
+                    corner = (JsonNodeHelpers.ReadInt32(found.StructuredContent, "footprint", "origin", "x") ?? throw new InvalidOperationException("No footprint x."),
+                        JsonNodeHelpers.ReadInt32(found.StructuredContent, "footprint", "origin", "z") ?? throw new InvalidOperationException("No footprint z."));
+            }
+
+            var (left, bottom) = corner ?? throw new InvalidOperationException("Could not find a free 3 by 4 footprint near the colonists.");
+            for (var x = left; x < left + 3; x++)
+            {
+                for (var z = bottom; z < bottom + 4; z++)
+                {
+                    if (x == left + 1 && z == bottom)
+                        await SpawnBuildingAsync("Door", x, z);
+                    else if (x == left || x == left + 2 || z == bottom || z == bottom + 3)
+                        await SpawnBuildingAsync("Wall", x, z);
+                }
+            }
+
+            // The Dead Calm gene stops a prisoner from ever breaking out, so a random prisoner can need a replacement.
+            string? prisonerId = null;
+            for (var attempt = 0; attempt < 4 && prisonerId == null; attempt++)
+            {
+                var bedId = await SpawnBuildingAsync("Bed", left + 1, bottom + 1);
+                var click = await context.CallGameToolAsync(Step("select_bed"), "rimworld/click_cell", new { x = left + 1, z = bottom + 1 }, cancellationToken);
+                context.EnsureSucceeded(click, "Selecting the bed");
+                var gizmos = await context.CallGameToolAsync(Step("bed_gizmos"), "rimworld/list_selected_gizmos", new { }, cancellationToken);
+                context.EnsureSucceeded(gizmos, "Listing the bed gizmos");
+                // With Ideology, the bed has a menu for colonists, prisoners and slaves. Without it, a For prisoners toggle.
+                var bedGizmos = JsonNodeHelpers.ReadArray(gizmos.StructuredContent, "gizmos");
+                var ownerType = bedGizmos.FirstOrDefault(gizmo => JsonNodeHelpers.ReadString(gizmo, "gizmoType") == "Verse.Command_SetBedOwnerType");
+                var prisonerToggle = bedGizmos.FirstOrDefault(gizmo => JsonNodeHelpers.ReadString(gizmo, "gizmoType") == "Verse.Command_Toggle" && JsonNodeHelpers.ReadString(gizmo, "label") == "For prisoners");
+                var bedGizmo = ownerType ?? prisonerToggle
+                    ?? throw new InvalidOperationException($"The selected bed '{bedId}' must have a bed owner type gizmo or a For prisoners toggle: {gizmos.StructuredContent?.ToJsonString()}");
+                var open = await context.CallGameToolAsync(Step("bed_owner_type"), "rimworld/execute_gizmo", new { gizmoId = ReadRequiredString(bedGizmo, "id") }, cancellationToken);
+                context.EnsureSucceeded(open, "Setting the bed for prisoners with its gizmo");
+                if (ownerType != null)
+                {
+                    var choose = await context.CallGameToolAsync(Step("for_prisoners"), "rimworld/execute_context_menu_option", new { label = "For prisoners" }, cancellationToken);
+                    context.EnsureSucceeded(choose, "Choosing For prisoners in the bed owner type menu");
+                }
+
+                var before = (await RowsAsync()).Keys.ToHashSet(StringComparer.Ordinal);
+                var add = await context.CallGameToolAsync(Step("add_prisoner"), "rimworld/execute_debug_action", new { path = "Actions\\Add Prisoner" }, cancellationToken);
+                context.EnsureSucceeded(add, "Adding a prisoner with the Add Prisoner debug action");
+                var newRows = (await RowsAsync()).Where(pair => before.Contains(pair.Key) == false).ToList();
+                if (newRows.Count != 1)
+                    throw new InvalidOperationException($"The Add Prisoner debug action must add exactly one pawn to the prison bed, not {newRows.Count}.");
+                var candidateId = newRows[0].Key;
+                spawned.Add(candidateId);
+                ExpectRow(newRows[0].Value, "prisoner", false, "The new prisoner");
+                if (JsonNodeHelpers.ReadBoolean(newRows[0].Value, "factionIsPlayer") != false)
+                    throw new InvalidOperationException($"A prisoner must not belong to the player: {newRows[0].Value?.ToJsonString()}");
+
+                var details = await context.CallGameToolAsync(Step("prisoner_details"), "rimworld/get_pawn_details", new { pawnId = candidateId }, cancellationToken);
+                context.EnsureSucceeded(details, "Reading the prisoner details");
+                if (JsonNodeHelpers.ReadArray(details.StructuredContent, "workPriorities").Count == 0)
+                    throw new InvalidOperationException($"A prisoner has work settings, so get_pawn_details must list its work priorities: {details.StructuredContent?.ToJsonString()}");
+
+                var summary = await context.CallGameToolAsync(Step("map_summary"), "rimworld/get_map_summary", new { }, cancellationToken);
+                context.EnsureSucceeded(summary, "Reading the map summary");
+                var prisoners = (await RowsAsync()).Values.Count(row => JsonNodeHelpers.ReadString(row, "role") == "prisoner");
+                if (JsonNodeHelpers.ReadInt32(summary.StructuredContent, "pawnCounts", "prisoners") != prisoners)
+                    throw new InvalidOperationException($"pawnCounts.prisoners must equal the {prisoners} prisoners of list_pawns: {summary.StructuredContent?["pawnCounts"]?.ToJsonString()}");
+
+                await PawnActionAsync(candidateId, "Actions\\T: Start Prison Break");
+                var row = (await RowsAsync()).TryGetValue(candidateId, out var found) ? found : throw new InvalidOperationException($"list_pawns must list the prisoner '{candidateId}'.");
+                if (JsonNodeHelpers.ReadBoolean(row, "hostileToPlayer") == true)
+                {
+                    ExpectRow(row, "prisoner", true, "The prisoner in a prison break");
+                    prisonerId = candidateId;
+                    continue;
+                }
+
+                // The cell also holds the bed, so destroying the prisoner destroys the bed too.
+                context.Note($"The prisoner '{candidateId}' did not start a prison break. A gene can prevent it. Trying another prisoner.");
+                var destroy = await context.CallGameToolAsync(Step("destroy_prisoner"), "rimworld/execute_debug_action", new { path = "Actions\\T: Destroy", thingId = candidateId }, cancellationToken);
+                context.EnsureSucceeded(destroy, "Destroying the prisoner and the bed");
+                spawned.Remove(candidateId);
+                spawned.Remove(bedId);
+            }
+
+            if (prisonerId == null)
+                throw new InvalidOperationException("None of four prisoners started a prison break.");
+
+            // A manhunter animal is hostile.
+            await PawnActionAsync(muffaloId, "Actions\\Mental state...\\Manhunter");
+            ExpectRow((await RowsAsync()).TryGetValue(muffaloId, out var muffalo) ? muffalo : null, "hostile", true, "The manhunter Muffalo");
+
+            // Visitors have role other.
+            var beforeVisit = (await RowsAsync()).Keys.ToHashSet(StringComparer.Ordinal);
+            var visit = await context.CallGameToolAsync(Step("visitors"), "rimworld/execute_debug_action", new { path = "Actions\\Do incident\\VisitorGroup" }, cancellationToken);
+            context.EnsureSucceeded(visit, "Running the VisitorGroup incident");
+            var visitors = (await RowsAsync()).Where(pair => beforeVisit.Contains(pair.Key) == false).ToList();
+            // Destroying a faction leader skips the game's leader succession, and the next load of a save then logs
+            // an error. So a visiting leader stays and leaves with the group.
+            foreach (var (visitorId, _) in visitors)
+            {
+                var visitorDetails = await context.CallGameToolAsync(Step("visitor_details"), "rimworld/get_pawn_details", new { pawnId = visitorId }, cancellationToken);
+                if (JsonNodeHelpers.ReadBoolean(visitorDetails.StructuredContent, "identity", "factionLeader") == true)
+                    context.Note($"The visitor '{visitorId}' leads its faction, so the cleanup leaves it.");
+                else
+                    spawned.Add(visitorId);
+            }
+            var humanVisitors = visitors.Where(pair => JsonNodeHelpers.ReadString(pair.Value, "role") != "animal").ToList();
+            if (humanVisitors.Count == 0)
+                throw new InvalidOperationException("The VisitorGroup incident must bring at least one visitor.");
+            foreach (var (_, visitor) in humanVisitors)
+            {
+                ExpectRow(visitor, "other", false, "A visitor");
+                if (JsonNodeHelpers.ReadBoolean(visitor, "factionIsPlayer") != false)
+                    throw new InvalidOperationException($"A visitor must not belong to the player: {visitor?.ToJsonString()}");
+            }
+        }
+        finally
+        {
+            try
+            {
+                // T: Destroy destroys every thing on the target cell, so a thing can already be gone with an earlier one.
+                foreach (var thingId in spawned)
+                    await context.CallGameToolAsync(Step("destroy"), "rimworld/execute_debug_action", new { path = "Actions\\T: Destroy", thingId }, cancellationToken);
+
+                var leftPawns = (await RowsAsync()).Keys.Where(spawned.Contains).ToList();
+                if (leftPawns.Count > 0)
+                    context.Note($"Spawned pawns are still on the map: {string.Join(", ", leftPawns)}");
+                if (corner.HasValue)
+                {
+                    var (left, bottom) = corner.Value;
+                    var cells = await context.CallGameToolAsync(Step("room_cells"), "rimworld/get_cells_info", new { x = left, z = bottom, width = 3, height = 4 }, cancellationToken);
+                    var leftThings = JsonNodeHelpers.ReadArray(cells.StructuredContent, "cells")
+                        .SelectMany(cell => JsonNodeHelpers.ReadArray(cell, "things"))
+                        .Select(thing => JsonNodeHelpers.ReadString(thing, "defName"))
+                        .Where(defName => defName is "Wall" or "Door" or "Bed")
+                        .ToList();
+                    if (leftThings.Count > 0)
+                        context.Note($"Spawned buildings are still on the map: {string.Join(", ", leftThings)}");
+                }
+
+                await context.CallGameToolAsync("list_pawns.restore_pause", "rimworld/pause_game", new { pause = wasPaused }, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                context.Note($"The cleanup failed: {exception.Message}");
+            }
+        }
+    }
+
+    private static async Task RunListBuildingsAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("list_buildings.wait_for_long_event_idle", cancellationToken);
+
+        var designatorState = await context.CallGameToolAsync("list_buildings.get_designator_state", "rimworld/get_designator_state", new { }, cancellationToken);
+        context.EnsureSucceeded(designatorState, "Reading the architect state");
+        var originalGodMode = JsonNodeHelpers.ReadBoolean(designatorState.StructuredContent, "godMode") == true;
+        try
+        {
+            var categories = await context.CallGameToolAsync("list_buildings.list_categories", "rimworld/list_architect_categories", new { includeHidden = false, includeEmpty = false }, cancellationToken);
+            context.EnsureSucceeded(categories, "Listing architect categories");
+            var structureCategoryId = ResolveArchitectCategoryId(JsonNodeHelpers.ReadArray(categories.StructuredContent, "categories"), "Structure");
+            var designators = await context.CallGameToolAsync("list_buildings.list_designators", "rimworld/list_architect_designators", new { categoryId = structureCategoryId, includeHidden = false }, cancellationToken);
+            context.EnsureSucceeded(designators, "Listing structure designators");
+            var wallDesignatorId = ResolveArchitectBuildDesignatorId(JsonNodeHelpers.ReadArray(designators.StructuredContent, "designators"), "Wall");
+            var colonists = await context.CallGameToolAsync("list_buildings.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
+            context.EnsureSucceeded(colonists, "Listing current-map colonists");
+
+            async Task<int> CountBuildingsAsync(string step, object arguments)
+            {
+                var reply = await context.CallGameToolAsync(step, "rimworld/list_buildings", arguments, cancellationToken);
+                context.EnsureSucceeded(reply, $"Listing buildings for step {step}");
+                return JsonNodeHelpers.ReadInt32(reply.StructuredContent, "page", "total") ?? throw new InvalidOperationException($"list_buildings must report page.total: {reply.StructuredContent?.ToJsonString()}");
+            }
+
+            async Task<JsonNode?> FindBuildingRowAsync(string step, string defName, int x, int z)
+            {
+                int? offset = 0;
+                while (offset.HasValue)
+                {
+                    var reply = await context.CallGameToolAsync($"{step}_{offset.Value}", "rimworld/list_buildings", new { defName, offset = offset.Value }, cancellationToken);
+                    context.EnsureSucceeded(reply, $"Listing {defName} buildings from offset {offset.Value}");
+                    var row = JsonNodeHelpers.ReadArray(reply.StructuredContent, "buildings").FirstOrDefault(candidate => IsBuildingAt(candidate, x, z));
+                    if (row != null)
+                        return row;
+                    offset = JsonNodeHelpers.ReadInt32(reply.StructuredContent, "page", "nextOffset");
+                }
+
+                return null;
+            }
+
+            var blockedCells = new HashSet<string>(StringComparer.Ordinal);
+            await EnsureGodModeAsync(context, "list_buildings.disable_god_mode", false, cancellationToken);
+            var blueprintCell = await FindAcceptedArchitectPlacementCellAsync(context, "list_buildings.find_blueprint_cell", wallDesignatorId, colonists.StructuredContent, blockedCells, cancellationToken);
+            blockedCells.Add(CellKey(blueprintCell.X, blueprintCell.Z));
+            var blueprint = await context.CallGameToolAsync("list_buildings.place_blueprint", "rimworld/apply_architect_designator", new { designatorId = wallDesignatorId, x = blueprintCell.X, z = blueprintCell.Z, keepSelected = false }, cancellationToken);
+            context.EnsureSucceeded(blueprint, "Placing a wall blueprint with god mode off");
+
+            // A wall blueprint is the Blueprint_Wall thing. It is not a building, so the list must not have it.
+            if (await CountBuildingsAsync("list_buildings.blueprints", new { defName = "Blueprint_Wall" }) != 0)
+                throw new InvalidOperationException("A wall blueprint must not be listed as a building.");
+            var before = await CountBuildingsAsync("list_buildings.walls_before", new { defName = "Wall" });
+
+            await EnsureGodModeAsync(context, "list_buildings.enable_god_mode", true, cancellationToken);
+            var wallCell = await FindAcceptedArchitectPlacementCellAsync(context, "list_buildings.find_wall_cell", wallDesignatorId, colonists.StructuredContent, blockedCells, cancellationToken);
+            var wall = await context.CallGameToolAsync("list_buildings.place_wall", "rimworld/apply_architect_designator", new { designatorId = wallDesignatorId, x = wallCell.X, z = wallCell.Z, keepSelected = false }, cancellationToken);
+            context.EnsureSucceeded(wall, "Placing a wall with god mode");
+
+            var after = await CountBuildingsAsync("list_buildings.walls_after", new { defName = "Wall" });
+            if (after != before + 1)
+                throw new InvalidOperationException($"The wall count must grow from {before} to {before + 1}: {after}");
+            var row = await FindBuildingRowAsync("list_buildings.find_wall_row", "Wall", wallCell.X, wallCell.Z)
+                ?? throw new InvalidOperationException($"list_buildings must list the wall at ({wallCell.X}, {wallCell.Z}).");
+            var hitPoints = JsonNodeHelpers.ReadInt32(row, "hitPoints") ?? 0;
+            if (JsonNodeHelpers.ReadString(row, "defName") != "Wall"
+                || JsonNodeHelpers.ReadBoolean(row, "factionIsPlayer") != true
+                || hitPoints <= 0
+                || (JsonNodeHelpers.ReadInt32(row, "maxHitPoints") ?? 0) < hitPoints
+                || JsonNodeHelpers.ReadInt32(row, "occupiedRect", "x") != wallCell.X
+                || JsonNodeHelpers.ReadInt32(row, "occupiedRect", "z") != wallCell.Z
+                || JsonNodeHelpers.ReadInt32(row, "occupiedRect", "width") != 1
+                || JsonNodeHelpers.ReadInt32(row, "occupiedRect", "height") != 1)
+                throw new InvalidOperationException($"The wall row must have defName Wall, factionIsPlayer true, hit points and a 1x1 occupiedRect at its cell: {row.ToJsonString()}");
+
+            // A bed is 1x2. Rotated east, it covers two cells along x, so occupiedRect must follow the rotation.
+            var furniture = await context.CallGameToolAsync("list_buildings.list_furniture", "rimworld/list_architect_designators", new { categoryId = ResolveArchitectCategoryId(JsonNodeHelpers.ReadArray(categories.StructuredContent, "categories"), "Furniture"), includeHidden = false }, cancellationToken);
+            context.EnsureSucceeded(furniture, "Listing furniture designators");
+            var bedDesignatorId = ResolveArchitectBuildDesignatorId(JsonNodeHelpers.ReadArray(furniture.StructuredContent, "designators"), "Bed");
+            var bedArea = await FindAcceptedArchitectPlacementCellAsync(context, "list_buildings.find_bed_area", bedDesignatorId, colonists.StructuredContent, blockedCells, cancellationToken, width: 3, height: 3);
+            var bedCell = (X: bedArea.X + 1, Z: bedArea.Z + 1);
+            var bed = await context.CallGameToolAsync("list_buildings.place_bed", "rimworld/apply_architect_designator", new { designatorId = bedDesignatorId, x = bedCell.X, z = bedCell.Z, rotation = "east", keepSelected = false }, cancellationToken);
+            context.EnsureSucceeded(bed, "Placing a bed rotated east with god mode");
+            var bedRow = await FindBuildingRowAsync("list_buildings.find_bed_row", "Bed", bedCell.X, bedCell.Z)
+                ?? throw new InvalidOperationException($"list_buildings must list the bed at ({bedCell.X}, {bedCell.Z}).");
+            var bedRectX = JsonNodeHelpers.ReadInt32(bedRow, "occupiedRect", "x") ?? int.MinValue;
+            var bedRectZ = JsonNodeHelpers.ReadInt32(bedRow, "occupiedRect", "z") ?? int.MinValue;
+            if (JsonNodeHelpers.ReadString(bedRow, "rotation") != "east"
+                || JsonNodeHelpers.ReadInt32(bedRow, "occupiedRect", "width") != 2
+                || JsonNodeHelpers.ReadInt32(bedRow, "occupiedRect", "height") != 1
+                || bedCell.X < bedRectX || bedCell.X > bedRectX + 1 || bedCell.Z != bedRectZ)
+                throw new InvalidOperationException($"The bed rotated east must have a 2x1 occupiedRect that holds its position: {bedRow.ToJsonString()}");
+
+            var structureCount = await CountBuildingsAsync("list_buildings.category_structure", new { category = "Structure" });
+            var structureIdCount = await CountBuildingsAsync("list_buildings.category_structure_id", new { category = structureCategoryId });
+            if (structureCount < after || structureCount != structureIdCount)
+                throw new InvalidOperationException($"The Structure category must hold at least the {after} walls and accept the category id: {structureCount} and {structureIdCount}.");
+
+            var total = await CountBuildingsAsync("list_buildings.all", new { });
+            var playerOnly = await context.CallGameToolAsync("list_buildings.player_only", "rimworld/list_buildings", new { playerOnly = true }, cancellationToken);
+            context.EnsureSucceeded(playerOnly, "Listing the player's buildings");
+            if ((JsonNodeHelpers.ReadInt32(playerOnly.StructuredContent, "page", "total") ?? -1) > total
+                || JsonNodeHelpers.ReadArray(playerOnly.StructuredContent, "buildings").Any(candidate => JsonNodeHelpers.ReadBoolean(candidate, "factionIsPlayer") != true))
+                throw new InvalidOperationException("playerOnly must list only the player's buildings and no more than every building.");
+
+            var pastEnd = await context.CallGameToolAsync("list_buildings.offset_past_end", "rimworld/list_buildings", new { offset = 100000 }, cancellationToken);
+            context.EnsureSucceeded(pastEnd, "Listing buildings with an offset past the end");
+            if (JsonNodeHelpers.ReadInt32(pastEnd.StructuredContent, "page", "returned") != 0
+                || JsonNodeHelpers.ReadInt32(pastEnd.StructuredContent, "page", "total") != total
+                || JsonNodeHelpers.ReadInt32(pastEnd.StructuredContent, "page", "nextOffset") != null)
+                throw new InvalidOperationException($"An offset past the end must return no rows, the total and no nextOffset: {pastEnd.StructuredContent?["page"]?.ToJsonString()}");
+
+            // A typo must not look like an empty map.
+            foreach (var (step, arguments) in new (string, object)[] { ("unknown_category", new { category = "NoSuchCategory" }), ("unknown_def", new { defName = "NoSuchThingDef" }) })
+            {
+                var unknown = await context.CallGameToolAsync($"list_buildings.{step}", "rimworld/list_buildings", arguments, cancellationToken);
+                await AssertNoOpenAttentionAsync(context, $"list_buildings.attention_{step}", $"Listing buildings for {step}", cancellationToken);
+                if (JsonNodeHelpers.ReadBoolean(unknown.StructuredContent, "success") != false || string.IsNullOrEmpty(JsonNodeHelpers.ReadString(unknown.StructuredContent, "message")))
+                    throw new InvalidOperationException($"list_buildings must fail with a message for {step}: {unknown.StructuredContent?.ToJsonString()}");
+            }
+        }
+        finally
+        {
+            await EnsureGodModeAsync(context, "list_buildings.restore_god_mode", originalGodMode, cancellationToken);
+        }
+    }
+
+    private static bool IsBuildingAt(JsonNode? row, int x, int z)
+    {
+        return JsonNodeHelpers.ReadInt32(row, "position", "x") == x && JsonNodeHelpers.ReadInt32(row, "position", "z") == z;
+    }
+
+    private static async Task RunMapSummaryAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("map_summary.wait_for_long_event_idle", cancellationToken);
+        var pause = await context.CallGameToolAsync("map_summary.pause", "rimworld/pause_game", new { pause = true }, cancellationToken);
+        context.EnsureSucceeded(pause, "Pausing the game so the tick does not move between reads");
+
+        var summary = await context.CallGameToolAsync("map_summary.read", "rimworld/get_map_summary", new { }, cancellationToken);
+        context.EnsureSucceeded(summary, "Reading the map summary");
+        var payload = summary.StructuredContent;
+        var gameInfo = await context.CallGameToolAsync("map_summary.game_info", "rimworld/get_game_info", new { }, cancellationToken);
+        context.EnsureSucceeded(gameInfo, "Reading the game info");
+        var colonists = await context.CallGameToolAsync("map_summary.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
+        context.EnsureSucceeded(colonists, "Listing current-map colonists");
+
+        if (JsonNodeHelpers.ReadInt64(payload, "tick") != JsonNodeHelpers.ReadInt64(gameInfo.StructuredContent, "ticksGame"))
+            throw new InvalidOperationException($"tick must equal get_game_info.ticksGame while the game is paused: {payload?["tick"]} and {gameInfo.StructuredContent?["ticksGame"]}.");
+        if ((JsonNodeHelpers.ReadInt32(payload, "size", "x") ?? 0) <= 0 || (JsonNodeHelpers.ReadInt32(payload, "size", "z") ?? 0) <= 0)
+            throw new InvalidOperationException($"size must be positive: {payload?["size"]?.ToJsonString()}");
+        if (string.IsNullOrEmpty(JsonNodeHelpers.ReadString(payload, "biome")) || string.IsNullOrEmpty(JsonNodeHelpers.ReadString(payload, "weather")))
+            throw new InvalidOperationException($"biome and weather must be present: {payload?.ToJsonString()}");
+        if (JsonNodeHelpers.ReadBoolean(payload, "isPlayerHome") != true)
+            throw new InvalidOperationException("The debug colony map must be the player home.");
+
+        var day = JsonNodeHelpers.ReadInt32(payload, "date", "dayOfQuadrum") ?? -1;
+        var hour = JsonNodeHelpers.ReadInt32(payload, "date", "hour") ?? -1;
+        var quadrum = JsonNodeHelpers.ReadString(payload, "date", "quadrum");
+        if (day < 1 || day > 15 || hour < 0 || hour > 23
+            || new[] { "Aprimay", "Jugust", "Septober", "Decembary" }.Contains(quadrum) == false
+            || string.IsNullOrEmpty(JsonNodeHelpers.ReadString(payload, "date", "season"))
+            || (JsonNodeHelpers.ReadInt32(payload, "date", "year") ?? 0) < 5500)
+            throw new InvalidOperationException($"date must have dayOfQuadrum 1 to 15, hour 0 to 23, a quadrum, a season and a year: {payload?["date"]?.ToJsonString()}");
+        if (JsonNodeHelpers.ReadDouble(payload, "outdoorTemperatureC") == null)
+            throw new InvalidOperationException("outdoorTemperatureC must be a number.");
+
+        var total = JsonNodeHelpers.ReadDouble(payload, "wealth", "total") ?? -1;
+        var items = JsonNodeHelpers.ReadDouble(payload, "wealth", "items") ?? -1;
+        var buildings = JsonNodeHelpers.ReadDouble(payload, "wealth", "buildings") ?? -1;
+        var pawns = JsonNodeHelpers.ReadDouble(payload, "wealth", "pawns") ?? -1;
+        if (items < 0 || buildings < 0 || pawns < 0 || Math.Abs(total - (items + buildings + pawns)) > 1)
+            throw new InvalidOperationException($"wealth.total must equal items plus buildings plus pawns: {payload?["wealth"]?.ToJsonString()}");
+
+        var counts = JsonNodeHelpers.GetPath(payload, "pawnCounts");
+        var colonistCount = JsonNodeHelpers.ReadInt32(counts, "colonists") ?? -1;
+        var slaveCount = JsonNodeHelpers.ReadInt32(counts, "slaves") ?? -1;
+        // list_colonists counts the colony's slaves too, but only spawned pawns. pawnCounts counts the pawns of
+        // list_pawns, which also lists pawns that a building holds.
+        var heldColonistsAndSlaves = 0;
+        foreach (var role in new[] { "colonist", "slave" })
+        {
+            var roleRows = await context.CallGameToolAsync($"map_summary.list_pawns_{role}", "rimworld/list_pawns", new { role }, cancellationToken);
+            context.EnsureSucceeded(roleRows, $"Listing the pawns with role {role}");
+            heldColonistsAndSlaves += JsonNodeHelpers.ReadArray(roleRows.StructuredContent, "pawns").Count(row => JsonNodeHelpers.GetPath(row, "heldBy") != null);
+        }
+
+        if (colonistCount + slaveCount - heldColonistsAndSlaves != JsonNodeHelpers.ReadInt32(colonists.StructuredContent, "count"))
+            throw new InvalidOperationException($"pawnCounts.colonists plus pawnCounts.slaves without the {heldColonistsAndSlaves} held ones must equal the list_colonists count: {colonistCount}, {slaveCount} and {colonists.StructuredContent?["count"]}.");
+        var sum = 0;
+        foreach (var (role, field) in new[] { ("colonist", "colonists"), ("prisoner", "prisoners"), ("slave", "slaves"), ("animal", "animals"), ("mech", "mechs"), ("hostile", "hostiles"), ("other", "others") })
+        {
+            var count = JsonNodeHelpers.ReadInt32(counts, field) ?? throw new InvalidOperationException($"pawnCounts.{field} must be present: {counts?.ToJsonString()}");
+            var listed = await context.CallGameToolAsync($"map_summary.list_pawns_{role}", "rimworld/list_pawns", new { role }, cancellationToken);
+            context.EnsureSucceeded(listed, $"Listing pawns with role {role}");
+            if (JsonNodeHelpers.ReadInt32(listed.StructuredContent, "page", "total") != count)
+                throw new InvalidOperationException($"pawnCounts.{field} must equal the list_pawns total for role {role}: {count} and {listed.StructuredContent?["page"]?.ToJsonString()}");
+            sum += count;
+        }
+
+        if (sum != JsonNodeHelpers.ReadInt32(counts, "total") || (JsonNodeHelpers.ReadInt32(counts, "colonyAnimals") ?? -1) < 0)
+            throw new InvalidOperationException($"The role counts must add up to pawnCounts.total, and colonyAnimals must be present: {counts?.ToJsonString()}");
+    }
+
+    private static async Task RunDlcPawnStatesAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("dlc_pawns.wait_for_long_event_idle", cancellationToken);
+
+        var mods = await context.CallGameToolAsync("dlc_pawns.list_mods", "rimworld/list_mods", new { includeInactive = false }, cancellationToken);
+        context.EnsureSucceeded(mods, "Listing the active mods");
+        var activePackageIds = JsonNodeHelpers.ReadArray(mods.StructuredContent, "mods")
+            .Select(mod => JsonNodeHelpers.ReadString(mod, "packageId")?.ToLowerInvariant())
+            .ToHashSet();
+        var missingDlc = new[] { "Royalty", "Ideology", "Biotech", "Anomaly" }
+            .Where(dlc => activePackageIds.Contains("ludeon.rimworld." + dlc.ToLowerInvariant()) == false)
+            .ToList();
+        if (missingDlc.Count > 0)
+            throw new InvalidOperationException($"This scenario needs {string.Join(", ", missingDlc)}. Run it in a game with Royalty, Ideology, Biotech and Anomaly active.");
+
+        var colonists = await context.CallGameToolAsync("dlc_pawns.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
+        context.EnsureSucceeded(colonists, "Listing current-map colonists");
+        var origin = ResolveColonistSearchOrigin(colonists.StructuredContent);
+        var wasPaused = JsonNodeHelpers.ReadBoolean(colonists.StructuredContent, "state", "paused") == true;
+        // The pawns must stay on their cells, because the cleanup destroys the things on each pawn's cell.
+        var pause = await context.CallGameToolAsync("dlc_pawns.pause", "rimworld/pause_game", new { pause = true }, cancellationToken);
+        context.EnsureSucceeded(pause, "Pausing the game");
+
+        var spawned = new List<string>();
+        var stepIndex = 0;
+        string Step(string name) => $"dlc_pawns.{name}_{++stepIndex}";
+
+        async Task<Dictionary<string, JsonNode?>> RowsAsync()
+        {
+            var rows = new Dictionary<string, JsonNode?>(StringComparer.Ordinal);
+            int? offset = 0;
+            while (offset.HasValue)
+            {
+                var reply = await context.CallGameToolAsync(Step("list_pawns"), "rimworld/list_pawns", new { offset = offset.Value }, cancellationToken);
+                context.EnsureSucceeded(reply, $"Listing current-map pawns from offset {offset.Value}");
+                foreach (var row in JsonNodeHelpers.ReadArray(reply.StructuredContent, "pawns"))
+                    rows[ReadRequiredString(row, "pawnId")] = row;
+                offset = JsonNodeHelpers.ReadInt32(reply.StructuredContent, "page", "nextOffset");
+            }
+
+            return rows;
+        }
+
+        async Task<JsonNode?> RowAsync(string pawnId)
+        {
+            return (await RowsAsync()).TryGetValue(pawnId, out var row) ? row : throw new InvalidOperationException($"list_pawns must list pawn '{pawnId}'.");
+        }
+
+        static void ExpectRow(JsonNode? row, string role, bool hostileToPlayer, bool factionIsPlayer, string pawn)
+        {
+            if (JsonNodeHelpers.ReadString(row, "role") != role
+                || JsonNodeHelpers.ReadBoolean(row, "hostileToPlayer") != hostileToPlayer
+                || JsonNodeHelpers.ReadBoolean(row, "factionIsPlayer") != factionIsPlayer)
+                throw new InvalidOperationException($"{pawn} must have role {role}, hostileToPlayer {hostileToPlayer} and factionIsPlayer {factionIsPlayer}: {row?.ToJsonString()}");
+        }
+
+        async Task<(int X, int Z)> FindFreeCellAsync()
+        {
+            var occupied = (await RowsAsync()).Values
+                .Select(row => CellKey(JsonNodeHelpers.ReadInt32(row, "position", "x") ?? -1, JsonNodeHelpers.ReadInt32(row, "position", "z") ?? -1))
+                .ToHashSet(StringComparer.Ordinal);
+            for (var attempt = 0; attempt < 20; attempt++)
+            {
+                var found = await context.CallGameToolAsync(Step("find_cell"), "rimworld/find_random_cell_near", new
+                {
+                    x = origin.X,
+                    z = origin.Z,
+                    startingSearchRadius = 4,
+                    maxSearchRadius = 25,
+                    requireStandable = true,
+                    requireNoImpassableThings = true
+                }, cancellationToken);
+                context.EnsureSucceeded(found, "Finding a standable cell near the colonists");
+                var x = JsonNodeHelpers.ReadInt32(found.StructuredContent, "cell", "x") ?? throw new InvalidOperationException("No cell x.");
+                var z = JsonNodeHelpers.ReadInt32(found.StructuredContent, "cell", "z") ?? throw new InvalidOperationException("No cell z.");
+                if (occupied.Contains(CellKey(x, z)) == false)
+                    return (x, z);
+            }
+
+            throw new InvalidOperationException("Could not find a standable cell without a pawn near the colonists.");
+        }
+
+        async Task<string> SpawnAsync(string defName)
+        {
+            var cell = await FindFreeCellAsync();
+            var spawn = await context.CallGameToolAsync(Step($"spawn_{defName}"), "rimworld/spawn_thing", new { defName, x = cell.X, z = cell.Z }, cancellationToken);
+            context.EnsureSucceeded(spawn, $"Spawning '{defName}' with rimworld/spawn_thing");
+            var thingId = ReadRequiredString(spawn.StructuredContent, "thingId");
+            spawned.Add(thingId);
+            return thingId;
+        }
+
+        async Task PawnActionAsync(string pawnId, string path)
+        {
+            var execution = await context.CallGameToolAsync(Step("debug_action"), "rimworld/execute_debug_action", new { path, pawnId }, cancellationToken);
+            context.EnsureSucceeded(execution, $"Running the debug action '{path}' on pawn '{pawnId}'");
+        }
+
+        async Task<JsonNode?> DetailsAsync(string pawnId)
+        {
+            var details = await context.CallGameToolAsync(Step("details"), "rimworld/get_pawn_details", new { pawnId }, cancellationToken);
+            context.EnsureSucceeded(details, $"Reading the details of pawn '{pawnId}'");
+            return details.StructuredContent;
+        }
+
+        static JsonNode? Entry(JsonNode? details, string list, string defName)
+        {
+            return JsonNodeHelpers.ReadArray(details, list).FirstOrDefault(node => JsonNodeHelpers.ReadString(node, "defName") == defName);
+        }
+
+        static bool? Disabled(JsonNode? details, string workType) => JsonNodeHelpers.ReadBoolean(Entry(details, "workPriorities", workType), "disabled");
+        static bool? Permanent(JsonNode? details, string workType) => JsonNodeHelpers.ReadBoolean(Entry(details, "workPriorities", workType), "permanentlyDisabled");
+
+        // Some debug actions open a Dialog_DebugOptionListLister. Each option is a label and a button with the same rect.
+        async Task<(List<JsonNode?> Labels, List<JsonNode?> Elements)> DebugOptionsAsync()
+        {
+            var layout = await context.CallGameToolAsync(Step("debug_options"), "rimworld/get_ui_layout", new { }, cancellationToken);
+            context.EnsureSucceeded(layout, "Reading the debug option dialog");
+            var surface = JsonNodeHelpers.ReadArray(layout.StructuredContent, "surfaces")
+                .FirstOrDefault(candidate => JsonNodeHelpers.ReadString(candidate, "type") == "LudeonTK.Dialog_DebugOptionListLister")
+                ?? throw new InvalidOperationException("The debug action must open a Dialog_DebugOptionListLister.");
+            var elements = JsonNodeHelpers.ReadArray(surface, "elements");
+            return (elements.Where(element => JsonNodeHelpers.ReadString(element, "kind") == "label").ToList(), elements);
+        }
+
+        async Task ChooseDebugOptionAsync(string label)
+        {
+            var (labels, elements) = await DebugOptionsAsync();
+            var option = labels.FirstOrDefault(candidate => JsonNodeHelpers.ReadString(candidate, "label") == label)
+                ?? throw new InvalidOperationException($"The debug option dialog must offer '{label}': {string.Join(", ", labels.Select(candidate => JsonNodeHelpers.ReadString(candidate, "label")))}");
+            var rect = JsonNodeHelpers.GetPath(option, "screenRect")?.ToJsonString();
+            var button = elements.FirstOrDefault(element => JsonNodeHelpers.ReadBoolean(element, "actionable") == true && JsonNodeHelpers.GetPath(element, "screenRect")?.ToJsonString() == rect)
+                ?? throw new InvalidOperationException($"The debug option '{label}' must have a button.");
+            var click = await context.CallGameToolAsync(Step("debug_option"), "rimworld/click_ui_target", new { targetId = ReadRequiredString(button, "targetId") }, cancellationToken);
+            context.EnsureSucceeded(click, $"Choosing the debug option '{label}'");
+            if (JsonNodeHelpers.ReadArray(click.StructuredContent, "closedWindowTypes").All(type => type?.GetValue<string>() != "LudeonTK.Dialog_DebugOptionListLister"))
+                throw new InvalidOperationException($"Choosing the debug option '{label}' must close the dialog: {click.StructuredContent?.ToJsonString()}");
+        }
+
+        // Work types and skills that are disabled in after but not in before.
+        static List<JsonNode?> NewlyDisabled(JsonNode? before, JsonNode? after, string list, string field)
+        {
+            return JsonNodeHelpers.ReadArray(after, list)
+                .Where(entry => JsonNodeHelpers.ReadBoolean(entry, field) == true
+                    && JsonNodeHelpers.ReadBoolean(Entry(before, list, JsonNodeHelpers.ReadString(entry, "defName") ?? string.Empty), field) == false)
+                .ToList();
+        }
+
+        async Task CheckCountsAsync(string when, string slaveId, string ghoulId)
+        {
+            var summary = await context.CallGameToolAsync(Step("map_summary"), "rimworld/get_map_summary", new { }, cancellationToken);
+            context.EnsureSucceeded(summary, "Reading the map summary");
+            var counts = JsonNodeHelpers.GetPath(summary.StructuredContent, "pawnCounts");
+            var rows = await RowsAsync();
+            var sum = 0;
+            foreach (var (role, field) in new[] { ("colonist", "colonists"), ("prisoner", "prisoners"), ("slave", "slaves"), ("animal", "animals"), ("mech", "mechs"), ("hostile", "hostiles"), ("other", "others") })
+            {
+                var count = JsonNodeHelpers.ReadInt32(counts, field) ?? throw new InvalidOperationException($"pawnCounts.{field} must be present {when}: {counts?.ToJsonString()}");
+                var listed = rows.Values.Count(row => JsonNodeHelpers.ReadString(row, "role") == role);
+                if (count != listed)
+                    throw new InvalidOperationException($"pawnCounts.{field} must equal the {listed} list_pawns rows with role {role} {when}: {counts?.ToJsonString()}");
+                sum += count;
+            }
+
+            if (sum != JsonNodeHelpers.ReadInt32(counts, "total") || sum != rows.Count)
+                throw new InvalidOperationException($"The role counts must add up to pawnCounts.total and to the {rows.Count} list_pawns rows {when}: {counts?.ToJsonString()}");
+            if ((JsonNodeHelpers.ReadInt32(counts, "slaves") ?? 0) < 1 || (JsonNodeHelpers.ReadInt32(counts, "mechs") ?? 0) < 1
+                || (JsonNodeHelpers.ReadInt32(counts, "others") ?? 0) < 1 || (JsonNodeHelpers.ReadInt32(counts, "hostiles") ?? 0) < 2)
+                throw new InvalidOperationException($"pawnCounts must count the slave, the colony mech, the ghoul, the hostile mech and the shambler {when}: {counts?.ToJsonString()}");
+
+            var listedColonists = await context.CallGameToolAsync(Step("list_colonists"), "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
+            context.EnsureSucceeded(listedColonists, "Listing current-map colonists");
+            var colonistIds = JsonNodeHelpers.ReadArray(listedColonists.StructuredContent, "colonists").Select(colonist => JsonNodeHelpers.ReadString(colonist, "pawnId")).ToHashSet();
+            if (colonistIds.Contains(slaveId) == false || colonistIds.Contains(ghoulId))
+                throw new InvalidOperationException($"list_colonists must list the slave '{slaveId}' and not the ghoul '{ghoulId}' {when}.");
+            if ((JsonNodeHelpers.ReadInt32(counts, "colonists") ?? 0) + (JsonNodeHelpers.ReadInt32(counts, "slaves") ?? 0) != colonistIds.Count)
+                throw new InvalidOperationException($"pawnCounts.colonists plus pawnCounts.slaves must equal the {colonistIds.Count} pawns of list_colonists {when}: {counts?.ToJsonString()}");
+        }
+
+        try
+        {
+            // Biotech gene. A backstory or a trait can already disable hunting, so the gene needs a colonist that can hunt.
+            string? pacifistId = null;
+            for (var attempt = 0; attempt < 5 && pacifistId == null; attempt++)
+            {
+                var candidate = await SpawnAsync("Colonist");
+                if (Disabled(await DetailsAsync(candidate), "Hunting") == false)
+                    pacifistId = candidate;
+            }
+
+            if (pacifistId == null)
+                throw new InvalidOperationException("None of five spawned colonists could hunt.");
+            await PawnActionAsync(pacifistId, "Actions\\Add Gene...\\Xenogene\\ViolenceDisabled");
+            var pacifist = await DetailsAsync(pacifistId);
+            if (Disabled(pacifist, "Hunting") != true || Permanent(pacifist, "Hunting") != false)
+                throw new InvalidOperationException($"The ViolenceDisabled gene must disable Hunting, but not permanently: {Entry(pacifist, "workPriorities", "Hunting")?.ToJsonString()}");
+            foreach (var skill in new[] { "Shooting", "Melee" })
+            {
+                if (JsonNodeHelpers.ReadBoolean(Entry(pacifist, "skills", skill), "permanentlyDisabled") != true)
+                    throw new InvalidOperationException($"The ViolenceDisabled gene must permanently disable the {skill} skill: {Entry(pacifist, "skills", skill)?.ToJsonString()}");
+            }
+
+            var pacifistGene = JsonNodeHelpers.ReadArray(pacifist, "identity", "genes").FirstOrDefault(gene => JsonNodeHelpers.ReadString(gene, "defName") == "ViolenceDisabled");
+            if (JsonNodeHelpers.ReadBoolean(pacifistGene, "xenogene") != true || JsonNodeHelpers.ReadBoolean(pacifistGene, "active") != true
+                || string.IsNullOrEmpty(JsonNodeHelpers.ReadString(pacifist, "identity", "xenotype")))
+                throw new InvalidOperationException($"identity must list the added ViolenceDisabled xenogene as active, and the xenotype: {pacifist?["identity"]?.ToJsonString()}");
+
+            // A gene resource bar is a gizmo, but not a command. It reacts to the mouse in its own drawing.
+            await PawnActionAsync(pacifistId, "Actions\\Add Gene...\\Xenogene\\Hemogenic");
+            var selectPacifist = await context.CallGameToolAsync(Step("select_hemogenic"), "rimworld/select_pawn", new { pawnId = pacifistId }, cancellationToken);
+            context.EnsureSucceeded(selectPacifist, "Selecting the hemogenic colonist");
+            var hemogenGizmos = await context.CallGameToolAsync(Step("hemogen_gizmos"), "rimworld/list_selected_gizmos", new { }, cancellationToken);
+            context.EnsureSucceeded(hemogenGizmos, "Listing the gizmos of the hemogenic colonist");
+            var resourceGizmo = JsonNodeHelpers.ReadArray(hemogenGizmos.StructuredContent, "gizmos").FirstOrDefault(gizmo => JsonNodeHelpers.ReadBoolean(gizmo, "executable") == false)
+                ?? throw new InvalidOperationException($"The hemogenic colonist must have a gizmo that is not a command: {hemogenGizmos.StructuredContent?.ToJsonString()}");
+            var executeResource = await context.CallGameToolAsync(Step("execute_resource_gizmo"), "rimworld/execute_gizmo", new { gizmoId = ReadRequiredString(resourceGizmo, "id") }, cancellationToken);
+            if (executeResource.Success && JsonNodeHelpers.ReadBoolean(executeResource.StructuredContent, "success") != false)
+                throw new InvalidOperationException($"rimworld/execute_gizmo must refuse a gizmo that is not a command: {executeResource.StructuredContent?.ToJsonString()}");
+            await context.CallGameToolAsync(Step("clear_selection"), "rimworld/clear_selection", new { }, cancellationToken);
+
+            // Royalty title. The Knight title disables ManualDumb, that is Hauling and Cleaning, for a conceited noble.
+            // A backstory can disable both permanently. Then the title's effect is hidden, so spawn another Knight.
+            string? knightId = null;
+            for (var attempt = 0; attempt < 4 && knightId == null; attempt++)
+            {
+                var candidate = await SpawnAsync("Empire_Royal_Knight");
+                await PawnActionAsync(candidate, "Actions\\T: Recruit");
+                var knight = await DetailsAsync(candidate);
+                if (Disabled(knight, "Hauling") != true || Disabled(knight, "Cleaning") != true)
+                    throw new InvalidOperationException($"The recruited Knight must not haul or clean: {Entry(knight, "workPriorities", "Hauling")?.ToJsonString()} {Entry(knight, "workPriorities", "Cleaning")?.ToJsonString()}");
+                if (Permanent(knight, "Hauling") == false || Permanent(knight, "Cleaning") == false)
+                    knightId = candidate;
+            }
+
+            if (knightId == null)
+                throw new InvalidOperationException("Each of four recruited Knights had Hauling and Cleaning permanently disabled.");
+            ExpectRow(await RowAsync(knightId), "colonist", false, true, "The recruited Knight");
+            var knightIdentity = (await DetailsAsync(knightId))?["identity"];
+            if (JsonNodeHelpers.ReadArray(knightIdentity, "royalTitles").All(title => JsonNodeHelpers.ReadString(title, "title") != "Knight"))
+                throw new InvalidOperationException($"identity must list the Knight title: {knightIdentity?.ToJsonString()}");
+
+            // Ideology slave. Slavery disables some work types. The game skips a slave's backstory and traits.
+            var slaveId = await SpawnAsync("Villager");
+            await PawnActionAsync(slaveId, "Actions\\T: Enslave");
+            ExpectRow(await RowAsync(slaveId), "slave", false, true, "The enslaved villager");
+            var slave = await DetailsAsync(slaveId);
+            if (JsonNodeHelpers.ReadString(slave, "identity", "guestStatus") != "Slave")
+                throw new InvalidOperationException($"identity must report the guest status Slave: {slave?["identity"]?.ToJsonString()}");
+            foreach (var workType in new[] { "Warden", "Hunting", "Art", "Research" })
+            {
+                if (Disabled(slave, workType) != true)
+                    throw new InvalidOperationException($"A slave must not do {workType}: {Entry(slave, "workPriorities", workType)?.ToJsonString()}");
+            }
+
+            var permanentSlaveWork = JsonNodeHelpers.ReadArray(slave, "workPriorities").FirstOrDefault(work => JsonNodeHelpers.ReadBoolean(work, "permanentlyDisabled") != false);
+            if (permanentSlaveWork != null)
+                throw new InvalidOperationException($"No work type of a slave may be permanently disabled: {permanentSlaveWork.ToJsonString()}");
+
+            // Biotech child. Smithing and Research need age 13. A childhood backstory can disable one of them permanently, but not both.
+            var before = (await RowsAsync()).Keys.ToHashSet(StringComparer.Ordinal);
+            var childCell = await FindFreeCellAsync();
+            var childSpawn = await context.CallGameToolAsync(Step("spawn_child"), "rimworld/execute_debug_action", new { path = "Actions\\Spawn Child...\\Colonist", x = childCell.X, z = childCell.Z }, cancellationToken);
+            context.EnsureSucceeded(childSpawn, "Spawning a colonist child with the Spawn Child debug action");
+            var newRows = (await RowsAsync()).Where(pair => before.Contains(pair.Key) == false).ToList();
+            if (newRows.Count != 1)
+                throw new InvalidOperationException($"The Spawn Child debug action must add exactly one pawn, not {newRows.Count}.");
+            var childId = newRows[0].Key;
+            spawned.Add(childId);
+            ExpectRow(newRows[0].Value, "colonist", false, true, "The spawned child");
+            var child = await DetailsAsync(childId);
+            if (Disabled(child, "Smithing") != true || Disabled(child, "Research") != true || Permanent(child, "Smithing") != false && Permanent(child, "Research") != false)
+                throw new InvalidOperationException($"A child must not do Smithing or Research, and age must not disable them permanently: {Entry(child, "workPriorities", "Smithing")?.ToJsonString()} {Entry(child, "workPriorities", "Research")?.ToJsonString()}");
+            if (JsonNodeHelpers.ReadString(child, "identity", "developmentalStage") != "Child")
+                throw new InvalidOperationException($"identity must report the developmental stage Child: {child?["identity"]?.ToJsonString()}");
+
+            // A growth moment letter is not a ChoiceLetter. Its text and choices must still come through. A child has
+            // a growth moment on the birthdays 7, 10 and 13.
+            JsonNode? growthLetter = null;
+            for (var birthday = 0; birthday < 13 && growthLetter == null; birthday++)
+            {
+                await PawnActionAsync(childId, "Actions\\T: Force Birthday");
+                var letters = await context.CallGameToolAsync(Step("letters"), "rimworld/list_letters", new { limit = 40 }, cancellationToken);
+                context.EnsureSucceeded(letters, "Listing letters after a birthday");
+                growthLetter = JsonNodeHelpers.ReadArray(letters.StructuredContent, "letters").FirstOrDefault(letter => JsonNodeHelpers.ReadString(letter, "growthMoment", "pawnId") == childId);
+            }
+
+            var growthText = JsonNodeHelpers.ReadString(growthLetter, "text") ?? string.Empty;
+            if (growthLetter == null || growthText.Length == 0 || growthText.Contains("(*", StringComparison.Ordinal) || JsonNodeHelpers.ReadBoolean(growthLetter, "growthMoment", "choiceMade") != false)
+                throw new InvalidOperationException($"A growth moment of the child must have a letter with plain text and growthMoment: {growthLetter?.ToJsonString()}");
+
+            // Anomaly ghoul. A colony ghoul is not a colonist. Its mutation disables the AllWork tag permanently.
+            // Patient and PatientBedRest have no work tags, so a ghoul can still be a patient.
+            var ghoulId = await SpawnAsync("Colonist");
+            await PawnActionAsync(ghoulId, "Actions\\Set mutant...\\Ghoul");
+            ExpectRow(await RowAsync(ghoulId), "other", false, true, "The colony ghoul");
+            var ghoul = await DetailsAsync(ghoulId);
+            if (JsonNodeHelpers.ReadString(ghoul, "identity", "mutant") != "Ghoul")
+                throw new InvalidOperationException($"identity must report the mutant Ghoul: {ghoul?["identity"]?.ToJsonString()}");
+            var ghoulDraft = await context.CallGameToolAsync(Step("draft_ghoul"), "rimworld/set_draft", new { pawnId = ghoulId, drafted = true }, cancellationToken);
+            context.EnsureSucceeded(ghoulDraft, "Drafting the colony ghoul");
+            if (JsonNodeHelpers.ReadBoolean(ghoulDraft.StructuredContent, "success") != true || JsonNodeHelpers.ReadBoolean(ghoulDraft.StructuredContent, "drafted") != true)
+                throw new InvalidOperationException($"A colony ghoul must be draftable: {ghoulDraft.StructuredContent?.ToJsonString()}");
+            await context.CallGameToolAsync(Step("undraft_ghoul"), "rimworld/set_draft", new { pawnId = ghoulId, drafted = false }, cancellationToken);
+            var ghoulWork = JsonNodeHelpers.ReadArray(ghoul, "workPriorities");
+            if (ghoulWork.Count == 0)
+                throw new InvalidOperationException($"The colony ghoul must report work priorities: {ghoul?.ToJsonString()}");
+            foreach (var work in ghoulWork)
+            {
+                var patient = JsonNodeHelpers.ReadString(work, "defName") is "Patient" or "PatientBedRest";
+                if (JsonNodeHelpers.ReadBoolean(work, "disabled") != !patient || JsonNodeHelpers.ReadBoolean(work, "permanentlyDisabled") != !patient)
+                    throw new InvalidOperationException($"The ghoul must be able to be a patient and have every other work type permanently disabled: {work?.ToJsonString()}");
+            }
+
+            // Anomaly shambler.
+            var shamblerId = await SpawnAsync("Villager");
+            await PawnActionAsync(shamblerId, "Actions\\Set mutant...\\Shambler");
+            ExpectRow(await RowAsync(shamblerId), "hostile", true, false, "The shambler");
+
+            // Biotech mechs. A lifter can only haul, so a colony lifter has every other work type permanently disabled.
+            var hostileMechId = await SpawnAsync("Mech_Lifter");
+            ExpectRow(await RowAsync(hostileMechId), "hostile", true, false, "The mechanoid lifter");
+            var colonyMechId = await SpawnAsync("Mech_Lifter");
+            await PawnActionAsync(colonyMechId, "Actions\\T: Recruit");
+            ExpectRow(await RowAsync(colonyMechId), "mech", false, true, "The recruited lifter");
+            var mech = await DetailsAsync(colonyMechId);
+            // The game drafts a colony mech only near its mechanitor. The recruited lifter may have none, and then the
+            // draft toggle is disabled with a reason. Either way the bridge must find the mech.
+            // A recruited mech without a mechanitor has no mech control group, and the game shows no draft toggle then.
+            var mechDraft = await context.CallGameToolAsync(Step("draft_mech"), "rimworld/set_draft", new { pawnId = colonyMechId, drafted = true }, cancellationToken);
+            var mechDraftMessage = JsonNodeHelpers.ReadString(mechDraft.StructuredContent, "message") ?? mechDraft.Message ?? string.Empty;
+            if (mechDraft.Success && JsonNodeHelpers.ReadBoolean(mechDraft.StructuredContent, "drafted") == true)
+                await context.CallGameToolAsync(Step("undraft_mech"), "rimworld/set_draft", new { pawnId = colonyMechId, drafted = false }, cancellationToken);
+            else if (string.IsNullOrWhiteSpace(JsonNodeHelpers.ReadString(mechDraft.StructuredContent, "pawnInfo", "pawnId")) || mechDraftMessage.Contains("mechanitor", StringComparison.Ordinal) == false)
+                throw new InvalidOperationException($"Drafting a colony mech must find the mech and draft it or name the missing mechanitor: {mechDraftMessage}");
+            var mechWork = JsonNodeHelpers.ReadArray(mech, "workPriorities");
+            if (mechWork.Count == 0)
+                throw new InvalidOperationException($"The colony lifter must report work priorities: {mech?.ToJsonString()}");
+            foreach (var work in mechWork)
+            {
+                var hauling = JsonNodeHelpers.ReadString(work, "defName") == "Hauling";
+                if (JsonNodeHelpers.ReadBoolean(work, "disabled") != !hauling || JsonNodeHelpers.ReadBoolean(work, "permanentlyDisabled") != !hauling)
+                    throw new InvalidOperationException($"The colony lifter must haul and have every other work type permanently disabled: {work?.ToJsonString()}");
+            }
+
+            // Ideology roles. A specialist role disables work types, but not permanently. Only Shooting and Melee name a
+            // disabling work tag, Violent. A role that disables Violent, such as the medical specialist, disables them
+            // permanently. A skill that a role disables through its work types is not permanently disabled.
+            // The debug action skips the role requirements. A single role, such as the leader, then logs an error when the
+            // pawn has the wrong gender for the ideoligion. The scenario acknowledges only that error.
+            async Task AcknowledgeRoleRequirementErrorAsync(string role)
+            {
+                var attention = await context.CallServerToolAsync(Step("role_attention"), "games.get_attention", new { gameId = context.GameId }, cancellationToken);
+                var item = JsonNodeHelpers.GetPath(attention.StructuredContent, "attention");
+                var attentionId = JsonNodeHelpers.ReadString(item, "attentionId");
+                if (string.IsNullOrWhiteSpace(attentionId))
+                    return;
+
+                var summary = JsonNodeHelpers.ReadString(item, "summary") ?? string.Empty;
+                await context.CallServerToolAsync(Step("role_attention_ack"), "games.ack_attention", new { gameId = context.GameId, attentionId }, cancellationToken);
+                if (summary.Contains("Invalid pawn assigned to", StringComparison.Ordinal) == false)
+                    throw new InvalidOperationException($"Assigning the role '{role}' opened attention: {summary}");
+                context.Note($"The spawned colonist does not meet the requirements of the role '{role}', so the game logged: {summary}");
+            }
+
+            // The None option of the debug action does not remove a specialist role. It adds an empty role slot, and the
+            // game later throws on that slot. So each role gets a new colonist, and the cleanup destroys the holders.
+            // The player faction can have more than one ideoligion, so a new colonist can offer other roles.
+            var roleProbeId = await SpawnAsync("Colonist");
+            await PawnActionAsync(roleProbeId, "Actions\\T: Set ideo role...");
+            var roles = (await DebugOptionsAsync()).Labels.Select(label => JsonNodeHelpers.ReadString(label, "label")).OfType<string>().ToList();
+            if (roles.Count == 0)
+                throw new InvalidOperationException("The Set ideo role debug action must offer the roles of the colonist's ideoligion.");
+            var roleWithWork = false;
+            for (var index = 0; index < roles.Count; index++)
+            {
+                string? holderId = index == 0 ? roleProbeId : null;
+                for (var attempt = 0; attempt < 6 && holderId == null; attempt++)
+                {
+                    var candidate = await SpawnAsync("Colonist");
+                    await PawnActionAsync(candidate, "Actions\\T: Set ideo role...");
+                    if ((await DebugOptionsAsync()).Labels.Any(label => JsonNodeHelpers.ReadString(label, "label") == roles[index]))
+                    {
+                        holderId = candidate;
+                        continue;
+                    }
+
+                    var close = await context.CallGameToolAsync(Step("close_debug_options"), "rimworld/close_window", new { windowType = "Dialog_DebugOptionListLister" }, cancellationToken);
+                    context.EnsureSucceeded(close, "Closing the debug option dialog");
+                }
+
+                if (holderId == null)
+                {
+                    context.Note($"None of six spawned colonists offered the role '{roles[index]}', so the scenario skipped it.");
+                    continue;
+                }
+
+                var roleBaseline = await DetailsAsync(holderId);
+                await ChooseDebugOptionAsync(roles[index]);
+                await AcknowledgeRoleRequirementErrorAsync(roles[index]);
+                var holder = await DetailsAsync(holderId);
+                var roleWork = NewlyDisabled(roleBaseline, holder, "workPriorities", "disabled");
+                var roleSkills = NewlyDisabled(roleBaseline, holder, "skills", "totallyDisabled");
+                foreach (var entry in roleWork)
+                {
+                    if (JsonNodeHelpers.ReadBoolean(entry, "permanentlyDisabled") != false)
+                        throw new InvalidOperationException($"The role '{roles[index]}' must not disable the work type '{JsonNodeHelpers.ReadString(entry, "defName")}' permanently: {entry?.ToJsonString()}");
+                }
+
+                foreach (var entry in roleSkills)
+                {
+                    var violent = JsonNodeHelpers.ReadString(entry, "defName") is "Shooting" or "Melee";
+                    if (JsonNodeHelpers.ReadBoolean(entry, "permanentlyDisabled") != violent)
+                        throw new InvalidOperationException($"The role '{roles[index]}' must disable the skill '{JsonNodeHelpers.ReadString(entry, "defName")}' permanently only through the Violent tag: {entry?.ToJsonString()}");
+                }
+
+                if (roleWork.Count > 0 && roleSkills.Count == 0)
+                    throw new InvalidOperationException($"The role '{roles[index]}' disables {roleWork.Count} work types, so it must also disable the skills of those work types.");
+                roleWithWork |= roleWork.Count > 0;
+            }
+
+            if (roleWithWork == false)
+                context.Note($"No role of the ideoligion disables work, so the role check covered no disabled work type: {string.Join(", ", roles)}");
+
+            // Anomaly hediff. Bliss lobotomy disables the Intellectual and ManualSkilled work tags, but not permanently.
+            string? lobotomyId = null;
+            JsonNode? lobotomyBaseline = null;
+            for (var attempt = 0; attempt < 5 && lobotomyId == null; attempt++)
+            {
+                var candidate = await SpawnAsync("Colonist");
+                var details = await DetailsAsync(candidate);
+                if (Disabled(details, "Research") == false && JsonNodeHelpers.ReadBoolean(Entry(details, "skills", "Intellectual"), "totallyDisabled") == false)
+                    (lobotomyId, lobotomyBaseline) = (candidate, details);
+            }
+
+            if (lobotomyId == null)
+                throw new InvalidOperationException("None of five spawned colonists could do research.");
+            await PawnActionAsync(lobotomyId, "Actions\\Add Hediff...\\Bliss lobotomy");
+            await ChooseDebugOptionAsync("(no body part)");
+            var lobotomized = await DetailsAsync(lobotomyId);
+            if (Entry(lobotomized, "hediffs", "BlissLobotomy") == null)
+                throw new InvalidOperationException($"The pawn must have the BlissLobotomy hediff: {JsonNodeHelpers.GetPath(lobotomized, "hediffs")?.ToJsonString()}");
+            if (Disabled(lobotomized, "Research") != true || Permanent(lobotomized, "Research") != false)
+                throw new InvalidOperationException($"Bliss lobotomy must disable Research, but not permanently: {Entry(lobotomized, "workPriorities", "Research")?.ToJsonString()}");
+            var intellectual = Entry(lobotomized, "skills", "Intellectual");
+            if (JsonNodeHelpers.ReadBoolean(intellectual, "totallyDisabled") != true || JsonNodeHelpers.ReadBoolean(intellectual, "permanentlyDisabled") != false)
+                throw new InvalidOperationException($"Bliss lobotomy must disable the Intellectual skill, but not permanently: {intellectual?.ToJsonString()}");
+            var lobotomyPermanent = NewlyDisabled(lobotomyBaseline, lobotomized, "workPriorities", "permanentlyDisabled");
+            if (lobotomyPermanent.Count > 0)
+                throw new InvalidOperationException($"A hediff must not disable work types permanently: {string.Join(", ", lobotomyPermanent.Select(entry => entry?.ToJsonString()))}");
+
+            // Biotech newborn. A baby is downed, and the human life stage settings disable most work by age.
+            var beforeBirth = (await RowsAsync()).Keys.ToHashSet(StringComparer.Ordinal);
+            var birthCell = await FindFreeCellAsync();
+            var birth = await context.CallGameToolAsync(Step("spawn_newborn"), "rimworld/execute_debug_action", new { path = "Actions\\Spawn Newborn...\\Colonist", x = birthCell.X, z = birthCell.Z }, cancellationToken);
+            context.EnsureSucceeded(birth, "Spawning a colonist newborn with the Spawn Newborn debug action");
+            var babyRows = (await RowsAsync()).Where(pair => beforeBirth.Contains(pair.Key) == false).ToList();
+            if (babyRows.Count != 1)
+                throw new InvalidOperationException($"The Spawn Newborn debug action must add exactly one pawn, not {babyRows.Count}.");
+            var babyId = babyRows[0].Key;
+            spawned.Add(babyId);
+            ExpectRow(babyRows[0].Value, "colonist", false, true, "The newborn");
+            if (JsonNodeHelpers.ReadBoolean(babyRows[0].Value, "downed") != true)
+                throw new InvalidOperationException($"A newborn is downed: {babyRows[0].Value?.ToJsonString()}");
+            var baby = await DetailsAsync(babyId);
+            foreach (var workType in new[] { "BasicWorker", "Hauling", "Cleaning", "Research" })
+            {
+                if (Disabled(baby, workType) != true || Permanent(baby, workType) != false)
+                    throw new InvalidOperationException($"Age must disable {workType} for a newborn, but not permanently: {Entry(baby, "workPriorities", workType)?.ToJsonString()}");
+            }
+
+            if (Disabled(baby, "Patient") != false)
+                throw new InvalidOperationException($"A newborn can be a patient: {Entry(baby, "workPriorities", "Patient")?.ToJsonString()}");
+
+            // Biotech gene that suppresses a trait. FireTerror suppresses Pyromaniac, and a suppressed trait disables no work.
+            string? pyromaniacId = null;
+            for (var attempt = 0; attempt < 5 && pyromaniacId == null; attempt++)
+            {
+                var candidate = await SpawnAsync("Colonist");
+                var details = await DetailsAsync(candidate);
+                if (Entry(details, "traits", "Pyromaniac") == null && Disabled(details, "Firefighter") == false)
+                    pyromaniacId = candidate;
+            }
+
+            if (pyromaniacId == null)
+                throw new InvalidOperationException("None of five spawned colonists could fight fires without the Pyromaniac trait.");
+            await PawnActionAsync(pyromaniacId, "Actions\\Give Trait...\\pyromaniac (0)");
+            var pyromaniac = await DetailsAsync(pyromaniacId);
+            if (JsonNodeHelpers.ReadBoolean(Entry(pyromaniac, "traits", "Pyromaniac"), "suppressed") != false
+                || Disabled(pyromaniac, "Firefighter") != true || Permanent(pyromaniac, "Firefighter") != true)
+                throw new InvalidOperationException($"The Pyromaniac trait must disable Firefighter permanently: {Entry(pyromaniac, "traits", "Pyromaniac")?.ToJsonString()} {Entry(pyromaniac, "workPriorities", "Firefighter")?.ToJsonString()}");
+            await PawnActionAsync(pyromaniacId, "Actions\\Add Gene...\\Xenogene\\FireTerror");
+            var suppressed = await DetailsAsync(pyromaniacId);
+            if (JsonNodeHelpers.ReadBoolean(Entry(suppressed, "traits", "Pyromaniac"), "suppressed") != true || Disabled(suppressed, "Firefighter") != false)
+                throw new InvalidOperationException($"The FireTerror gene must suppress the Pyromaniac trait, and Firefighter must be enabled again: {Entry(suppressed, "traits", "Pyromaniac")?.ToJsonString()} {Entry(suppressed, "workPriorities", "Firefighter")?.ToJsonString()}");
+
+            // A berserk colonist keeps its role and is hostile to the player.
+            var berserkId = await SpawnAsync("Colonist");
+            await PawnActionAsync(berserkId, "Actions\\Mental state...\\Berserk");
+            ExpectRow(await RowAsync(berserkId), "colonist", true, true, "The berserk colonist");
+
+            await CheckCountsAsync("before the slave rebellion", slaveId, ghoulId);
+
+            await PawnActionAsync(slaveId, "Actions\\T: Start slave rebellion (aggressive)");
+            ExpectRow(await RowAsync(slaveId), "slave", true, true, "The rebelling slave");
+            await CheckCountsAsync("during the slave rebellion", slaveId, ghoulId);
+        }
+        finally
+        {
+            try
+            {
+                foreach (var pawnId in spawned)
+                {
+                    var destroy = await context.CallGameToolAsync(Step("destroy"), "rimworld/execute_debug_action", new { path = "Actions\\T: Destroy", thingId = pawnId }, cancellationToken);
+                    if (destroy.Success == false)
+                        context.Note($"Could not destroy the spawned pawn '{pawnId}': {destroy.Message}");
+                }
+
+                var left = (await RowsAsync()).Keys.Where(spawned.Contains).ToList();
+                if (left.Count > 0)
+                    context.Note($"Spawned pawns are still on the map: {string.Join(", ", left)}");
+                await context.CallGameToolAsync("dlc_pawns.restore_pause", "rimworld/pause_game", new { pause = wasPaused }, cancellationToken);
+            }
+            catch (Exception exception) when (exception is not OperationCanceledException)
+            {
+                context.Note($"The cleanup failed: {exception.Message}");
+            }
         }
     }
 
@@ -6149,5 +7398,80 @@ internal static class SmokeScenarioCatalog
 
         await context.CallServerToolAsync($"{stepName}.ack", "games.ack_attention", new { gameId = context.GameId, attentionId }, cancellationToken);
         throw new InvalidOperationException($"{actionDescription} opened blocking attention: {JsonNodeHelpers.ReadString(item, "summary")}");
+    }
+
+    // Widgets.Label(Rect, TaggedString) calls the string overload, so one draw registers one label.
+    private static void AssertNoDuplicateLabels(JsonNode? surface)
+    {
+        var duplicate = JsonNodeHelpers.ReadArray(surface, "elements")
+            .Where(element => string.Equals(JsonNodeHelpers.ReadString(element, "kind"), "label", StringComparison.Ordinal))
+            .Where(element => string.IsNullOrEmpty(JsonNodeHelpers.ReadString(element, "label")) == false)
+            .GroupBy(element => string.Join("|",
+                JsonNodeHelpers.ReadString(element, "label"),
+                JsonNodeHelpers.ReadDouble(element, "screenRect", "x"),
+                JsonNodeHelpers.ReadDouble(element, "screenRect", "y"),
+                JsonNodeHelpers.ReadDouble(element, "screenRect", "width"),
+                JsonNodeHelpers.ReadDouble(element, "screenRect", "height")))
+            .FirstOrDefault(group => group.Count() > 1);
+        if (duplicate != null)
+            throw new InvalidOperationException($"The layout lists the label '{JsonNodeHelpers.ReadString(duplicate.First(), "label")}' {duplicate.Count()} times at the same screen rectangle.");
+    }
+
+    // A listing draws inside a group at its own rect, so a control rect that adds the listing origin again lies to the
+    // right of the window.
+    private static void AssertElementsInsideSurface(JsonNode? surface)
+    {
+        var left = JsonNodeHelpers.ReadDouble(surface, "screenRect", "x") ?? throw new InvalidOperationException("The surface has no screen rectangle.");
+        var right = left + (JsonNodeHelpers.ReadDouble(surface, "screenRect", "width") ?? 0);
+        var outside = JsonNodeHelpers.ReadArray(surface, "elements").FirstOrDefault(element =>
+        {
+            var x = JsonNodeHelpers.ReadDouble(element, "screenRect", "x");
+            var width = JsonNodeHelpers.ReadDouble(element, "screenRect", "width");
+            return x == null || width == null || x < left - 1 || x + width > right + 1;
+        });
+        if (outside != null)
+            throw new InvalidOperationException($"The element must lie inside its window from x {left} to {right}: {outside.ToJsonString()}");
+    }
+
+    private static async Task RunUiLayoutListingAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("ui_listing.wait_for_long_event_idle", cancellationToken);
+        const string NameDialog = "RimWorld.Dialog_AddPreferredName";
+        const string OptionsDialog = "RimWorld.Dialog_Options";
+
+        async Task<JsonNode?> OpenAndCaptureAsync(string step, string windowType)
+        {
+            var open = await context.CallGameToolAsync($"{step}.open", "rimworld/open_window_by_type", new { windowType }, cancellationToken);
+            context.EnsureSucceeded(open, $"Opening {windowType}");
+            var layout = await context.CallGameToolAsync($"{step}.layout", "rimworld/get_ui_layout", new { }, cancellationToken);
+            context.EnsureSucceeded(layout, $"Capturing the layout of {windowType}");
+            return JsonNodeHelpers.ReadArray(layout.StructuredContent, "surfaces")
+                .FirstOrDefault(surface => string.Equals(JsonNodeHelpers.ReadString(surface, "type"), windowType, StringComparison.Ordinal))
+                ?? throw new InvalidOperationException($"The layout must have a surface for {windowType}.");
+        }
+
+        try
+        {
+            // The dialog draws its only label with Listing_Standard.Label, which calls Widgets.Label.
+            var nameSurface = await OpenAndCaptureAsync("ui_listing.name_dialog", NameDialog);
+            var labels = JsonNodeHelpers.ReadArray(nameSurface, "elements")
+                .Where(element => string.Equals(JsonNodeHelpers.ReadString(element, "kind"), "label", StringComparison.Ordinal))
+                .Where(element => string.IsNullOrEmpty(JsonNodeHelpers.ReadString(element, "label")) == false)
+                .ToList();
+            if (labels.Count != 1)
+                throw new InvalidOperationException($"{NameDialog} must list its label exactly once: {string.Join(", ", labels.Select(label => label?.ToJsonString()))}");
+            await context.CallGameToolAsync("ui_listing.close_name_dialog", "rimworld/close_window", new { windowType = NameDialog }, cancellationToken);
+
+            // The options dialog begins its listing at a nonzero x inside a scroll view.
+            var optionsSurface = await OpenAndCaptureAsync("ui_listing.options", OptionsDialog);
+            AssertNoDuplicateLabels(optionsSurface);
+            AssertElementsInsideSurface(optionsSurface);
+        }
+        finally
+        {
+            await context.CallGameToolAsync("ui_listing.cleanup_name_dialog", "rimworld/close_window", new { windowType = NameDialog }, cancellationToken);
+            await context.CallGameToolAsync("ui_listing.cleanup_options", "rimworld/close_window", new { windowType = OptionsDialog }, cancellationToken);
+        }
     }
 }

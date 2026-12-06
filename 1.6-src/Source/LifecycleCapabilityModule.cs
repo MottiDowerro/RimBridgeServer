@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using HarmonyLib;
 using RimBridgeServer.Core;
 using RimWorld;
 using UnityEngine;
@@ -61,18 +62,47 @@ internal sealed class LifecycleCapabilityModule
             return new { success = false, message = "No game is currently loaded" };
         }
 
-        var currentlyPaused = Find.TickManager.Paused;
-        if (pause && !currentlyPaused)
-            Find.TickManager.TogglePaused();
-        else if (!pause && currentlyPaused)
-            Find.TickManager.TogglePaused();
+        var tickManager = Find.TickManager;
+        SetTimeSpeedPaused(pause);
+        var speedPaused = tickManager.CurTimeSpeed == TimeSpeed.Paused;
+        var success = speedPaused == pause;
+        string message;
+        if (!success)
+            message = pause ? "RimWorld did not pause." : "RimWorld refused to unpause. The player cannot control the game now, for example during a gravship landing confirmation.";
+        else if (!pause && tickManager.ForcePaused)
+            message = "Game unpaused. A window, a long event or a cutscene still forces a pause until it ends.";
+        else
+            message = pause ? "Game paused" : "Game unpaused";
 
         return new
         {
-            success = true,
-            paused = Find.TickManager.Paused,
-            message = pause ? "Game paused" : "Game unpaused"
+            success,
+            paused = tickManager.Paused,
+            timeSpeed = tickManager.CurTimeSpeed.ToString(),
+            forcePaused = tickManager.ForcePaused,
+            message
         };
+    }
+
+    // TickManager.Paused is also true while a window, a long event or a cutscene forces a pause (ForcePaused), and
+    // TogglePaused only looks at the time speed. So pause decisions read and set the time speed, never Paused.
+    // Otherwise a forced pause hides the real speed: a "pause" leaves the game running after the window closes, and
+    // an "unpause" sets the speed to Paused.
+    internal static void SetTimeSpeedPaused(bool pause)
+    {
+        var tickManager = Find.TickManager;
+        if (tickManager == null || (tickManager.CurTimeSpeed == TimeSpeed.Paused) == pause)
+            return;
+
+        tickManager.TogglePaused();
+        if (pause && tickManager.CurTimeSpeed != TimeSpeed.Paused)
+            tickManager.CurTimeSpeed = TimeSpeed.Paused;
+    }
+
+    // Enum.TryParse also accepts numbers that are not TimeSpeed values, such as "5".
+    internal static bool TryParseTimeSpeed(string speed, out TimeSpeed parsed)
+    {
+        return Enum.TryParse(speed, ignoreCase: true, out parsed) && Enum.IsDefined(typeof(TimeSpeed), parsed);
     }
 
     public object SetTimeSpeed(string speed = "Normal", bool? ultraSpeedBoost = null)
@@ -87,7 +117,7 @@ internal sealed class LifecycleCapabilityModule
             };
         }
 
-        if (Enum.TryParse<TimeSpeed>(speed, ignoreCase: true, out var parsed) == false)
+        if (TryParseTimeSpeed(speed, out var parsed) == false)
         {
             return new
             {
@@ -142,7 +172,7 @@ internal sealed class LifecycleCapabilityModule
             };
         }
 
-        if (Enum.TryParse<TimeSpeed>(speed, ignoreCase: true, out var parsedSpeed) == false)
+        if (TryParseTimeSpeed(speed, out var parsedSpeed) == false)
         {
             return new
             {
@@ -284,7 +314,7 @@ internal sealed class LifecycleCapabilityModule
             };
         }
 
-        if (Enum.TryParse<TimeSpeed>(speed, ignoreCase: true, out var parsedSpeed) == false)
+        if (TryParseTimeSpeed(speed, out var parsedSpeed) == false)
         {
             return new
             {
@@ -363,6 +393,9 @@ internal sealed class LifecycleCapabilityModule
             LetterWaitState finalState = initialState;
             WaitOutcome outcome = null;
 
+            // The game pauses itself in LetterStack.ReceiveLetter while this wait runs. The poll alone noticed a letter
+            // up to one poll interval late, and at Ultrafast the game ran on for thousands of ticks.
+            RimBridgeLetterWait.Begin();
             try
             {
                 RimBridgeMainThread.Invoke(() =>
@@ -414,6 +447,7 @@ internal sealed class LifecycleCapabilityModule
             }
             finally
             {
+                RimBridgeLetterWait.End();
                 try
                 {
                     RimBridgeMainThread.Invoke(PauseIfNeeded, timeoutMs: 5000);
@@ -772,29 +806,99 @@ internal sealed class LifecycleCapabilityModule
 
         // GetNamedSilentFail avoids RimWorld's error log entry (which opens the debug log window and raises a GABS
         // attention item) and lets the bridge answer with close matches instead of a NullReferenceException later.
-        var thingDef = string.IsNullOrWhiteSpace(defName) ? null : DefDatabase<ThingDef>.GetNamedSilentFail(defName.Trim());
+        var name = defName?.Trim();
+        var thingDef = string.IsNullOrWhiteSpace(name) ? null : DefDatabase<ThingDef>.GetNamedSilentFail(name);
+        var kindDef = string.IsNullOrWhiteSpace(name) ? null : DefDatabase<PawnKindDef>.GetNamedSilentFail(name);
+        if (thingDef?.race != null || (thingDef == null && kindDef != null))
+            return SpawnPawn(name, thingDef, kindDef, cell, map);
+
         if (thingDef == null)
         {
             return new
             {
                 success = false,
-                message = $"No ThingDef named '{defName}'.",
+                message = $"No ThingDef or PawnKindDef named '{defName}'.",
                 suggestions = SuggestThingDefNames(defName)
             };
         }
 
-        var thing = ThingMaker.MakeThing(thingDef);
+        // As the game's own debug spawner does, a thing made from stuff gets a material and a building gets the
+        // player's faction. Without a material, MakeThing logs an error. Without a faction, colonists do not use the building.
+        var thing = ThingMaker.MakeThing(thingDef, thingDef.MadeFromStuff ? GenStuff.DefaultStuffFor(thingDef) : null);
         if (thing.def.stackLimit > 1)
             thing.stackCount = Mathf.Clamp(stackCount, 1, thing.def.stackLimit);
+        if (thing.def.CanHaveFaction)
+            thing.SetFaction(thing.def.building?.isInsectCocoon == true ? Faction.OfInsects : Faction.OfPlayerSilentFail);
+
+        // GenSpawn.Spawn logs an error and returns null when a multi-cell thing does not fit in the map.
+        var occupied = GenAdj.OccupiedRect(cell, Rot4.North, thingDef.Size);
+        if (!occupied.InBounds(map))
+        {
+            return new
+            {
+                success = false,
+                message = $"'{thingDef.defName}' is {thingDef.size.x}x{thingDef.size.z} cells and does not fit in the map at ({x}, {z}). It would occupy ({occupied.minX}, {occupied.minZ}) to ({occupied.maxX}, {occupied.maxZ})."
+            };
+        }
 
         var spawned = GenSpawn.Spawn(thing, cell, map, WipeMode.Vanish);
+        if (spawned == null)
+            return new { success = false, message = $"RimWorld did not spawn '{thingDef.defName}' at ({x}, {z})." };
+
         return new
         {
             success = true,
             thingId = RimWorldState.GetThingId(spawned),
             defName = spawned.def.defName,
             label = spawned.LabelCap,
+            stuff = spawned.Stuff?.defName,
+            factionIsPlayer = spawned.Faction?.IsPlayer ?? false,
             stackCount = spawned.stackCount,
+            cell = new { x = cell.x, z = cell.z }
+        };
+    }
+
+    // ThingMaker.MakeThing makes an ungenerated Pawn for a race ThingDef, and spawning it throws. Generate the pawn the
+    // way RimWorld's "Spawn pawn" debug action does: the kind's default faction, then the debug spawner's lord setup.
+    private static readonly MethodInfo DebugPostPawnSpawn = AccessTools.Method("Verse.DebugToolsSpawning:PostPawnSpawn", [typeof(Pawn)]);
+
+    private static object SpawnPawn(string name, ThingDef race, PawnKindDef kind, IntVec3 cell, Map map)
+    {
+        if (race != null && kind?.race != race)
+        {
+            var kinds = DefDatabase<PawnKindDef>.AllDefs
+                .Where(candidate => candidate.race == race)
+                .Select(candidate => candidate.defName)
+                .OrderBy(candidate => candidate, StringComparer.Ordinal)
+                .ToList();
+            if (kinds.Count != 1)
+            {
+                return new
+                {
+                    success = false,
+                    message = kinds.Count == 0
+                        ? $"ThingDef '{name}' is a pawn race without a PawnKindDef, so it cannot be spawned."
+                        : $"ThingDef '{name}' is a pawn race with {kinds.Count} pawn kinds. Pass one of the pawnKinds as defName.",
+                    pawnKinds = kinds
+                };
+            }
+
+            kind = DefDatabase<PawnKindDef>.GetNamed(kinds[0]);
+        }
+
+        var pawn = PawnGenerator.GeneratePawn(kind, FactionUtility.DefaultFactionFrom(kind.defaultFactionDef), map.Tile);
+        GenSpawn.Spawn(pawn, cell, map);
+        DebugPostPawnSpawn?.Invoke(null, [pawn]);
+        return new
+        {
+            success = true,
+            thingId = RimWorldState.GetThingId(pawn),
+            defName = pawn.def.defName,
+            pawnKindDef = kind.defName,
+            label = pawn.LabelCap,
+            faction = pawn.Faction?.Name,
+            factionIsPlayer = pawn.Faction?.IsPlayer ?? false,
+            stackCount = 1,
             cell = new { x = cell.x, z = cell.z }
         };
     }
@@ -805,13 +909,15 @@ internal sealed class LifecycleCapabilityModule
         if (needle.Length == 0)
             return [];
 
-        return DefDatabase<ThingDef>.AllDefsListForReading
+        return DefDatabase<ThingDef>.AllDefsListForReading.Cast<Def>()
+            .Concat(DefDatabase<PawnKindDef>.AllDefsListForReading)
             .Where(def => def.defName.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0
                 || needle.IndexOf(def.defName, StringComparison.OrdinalIgnoreCase) >= 0
                 || (def.label != null && def.label.IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0))
-            .OrderBy(def => Math.Abs(def.defName.Length - needle.Length))
-            .ThenBy(def => def.defName, StringComparer.Ordinal)
             .Select(def => def.defName)
+            .Distinct(StringComparer.Ordinal)
+            .OrderBy(name => Math.Abs(name.Length - needle.Length))
+            .ThenBy(name => name, StringComparer.Ordinal)
             .Take(8)
             .ToList();
     }
@@ -897,6 +1003,7 @@ internal sealed class LifecycleCapabilityModule
             return compatibilityFailure;
 
         object queuedState;
+        Game previousGame = null;
         try
         {
             queuedState = Dispatcher.Invoke(() =>
@@ -905,6 +1012,7 @@ internal sealed class LifecycleCapabilityModule
                     Find.WindowStack.TryRemove(Find.WindowStack.FloatMenu, doCloseSound: false);
                 RimBridgeContextMenus.Clear();
 
+                previousGame = Current.Game;
                 GameDataSaveLoader.LoadGame(safeName);
                 return RimWorldState.ToolStateSnapshot();
             }, timeoutMs: ResolveLoadQueueDispatchTimeoutMs(timeoutMs, operationStopwatch.ElapsedMilliseconds));
@@ -914,7 +1022,7 @@ internal sealed class LifecycleCapabilityModule
             return CreateLoadGameReadyQueueFailure(safeName, path, mainThreadReady, ex);
         }
 
-        var wait = RimWorldWaits.WaitForGameLoadedResult(ResolveRemainingTimeoutMs(timeoutMs, operationStopwatch.ElapsedMilliseconds), pollIntervalMs, readiness, pauseIfNeeded);
+        var wait = RimWorldWaits.WaitForGameLoadedResult(ResolveRemainingTimeoutMs(timeoutMs, operationStopwatch.ElapsedMilliseconds), pollIntervalMs, readiness, pauseIfNeeded, previousGame);
         var success = wait.TryGetValue("success", out var successValue) && successValue is bool satisfied && satisfied;
         wait.TryGetValue("message", out var message);
         wait.TryGetValue("state", out var finalState);
@@ -1322,9 +1430,8 @@ internal sealed class LifecycleCapabilityModule
         if (LongEventHandler.AnyEventNowOrWaiting)
             throw new InvalidOperationException("RimWorld is busy with a long event.");
 
+        // Setting the speed is enough. A forced pause is not a paused speed, and toggling would pause the game.
         Find.TickManager.CurTimeSpeed = speed;
-        if (Find.TickManager.Paused)
-            Find.TickManager.TogglePaused();
     }
 
     private static void PauseIfNeeded()
@@ -1332,8 +1439,7 @@ internal sealed class LifecycleCapabilityModule
         if (Current.Game == null || Find.TickManager == null)
             return;
 
-        if (!Find.TickManager.Paused)
-            Find.TickManager.TogglePaused();
+        SetTimeSpeedPaused(true);
     }
 
     private static bool? RestoreNeverForceNormalSpeed(bool? previousNeverForceNormalSpeed)
@@ -1399,5 +1505,28 @@ internal sealed class LifecycleCapabilityModule
             restoredNeverForceNormalSpeed = null;
             restoredUltraSpeedBoost = null;
         }
+    }
+}
+
+internal static class RimBridgeLetterWait
+{
+    private static int _activeWaits;
+
+    public static bool Active => System.Threading.Volatile.Read(ref _activeWaits) > 0;
+
+    public static void Begin() => System.Threading.Interlocked.Increment(ref _activeWaits);
+
+    public static void End() => System.Threading.Interlocked.Decrement(ref _activeWaits);
+}
+
+// A letter that shows in the letter stack ends a rimworld/play_until_letter wait. Pause in the same tick, so the wait
+// stops at the letter. A delayed letter passes through this overload again when it arrives.
+[HarmonyPatch(typeof(LetterStack), nameof(LetterStack.ReceiveLetter), new[] { typeof(Letter), typeof(string), typeof(int), typeof(bool) })]
+internal static class LetterStack_ReceiveLetter_LetterWait_Patch
+{
+    public static void Postfix(Letter let, int delayTicks)
+    {
+        if (RimBridgeLetterWait.Active && delayTicks <= 0 && let != null && let.CanShowInLetterStack)
+            LifecycleCapabilityModule.SetTimeSpeedPaused(true);
     }
 }
