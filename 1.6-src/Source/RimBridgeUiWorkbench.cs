@@ -748,24 +748,7 @@ internal static partial class RimBridgeUiWorkbench
                 case TextEntryPhase.FocusDown:
                 case TextEntryPhase.FocusUp:
                 {
-                    if (request.ControlName != null)
-                    {
-                        // Named controls get RimWorld's own programmatic focus
-                        // path: id-safe, and the owning mod's focused-control
-                        // checks keep working because the name is its own.
-                        GUI.FocusControl(request.ControlName);
-                        request.PhaseInjectedFrame = Time.frameCount;
-                        return new TextFieldPatchState
-                        {
-                            OwnsInjection = true,
-                            PhaseAtInjection = request.Phase
-                        };
-                    }
-
-                    // Unnamed fields are focused by control id rather than a
-                    // synthetic click: the DoTextField prefix hands this draw's
-                    // id to GUIUtility.keyboardControl, and Unity's own
-                    // DetectFocusChange then runs the field's OnFocus.
+                    // Focus during the target field's own draw so repeated names identify distinct fields.
                     _focusNextTextField = true;
                     request.PhaseInjectedFrame = Time.frameCount;
                     return new TextFieldPatchState
@@ -942,23 +925,26 @@ internal static partial class RimBridgeUiWorkbench
     }
 
     private static bool FocusHeld(TextEntryRequest request)
-    {
-        if (GUIUtility.keyboardControl == 0)
-            return false;
-        if (request.ControlName != null)
-            return string.Equals(GUI.GetNameOfFocusedControl(), request.ControlName, StringComparison.Ordinal);
-
-        return GUIUtility.keyboardControl == request.CapturedKeyboardControl;
-    }
+        => request.CapturedKeyboardControl != 0 && GUIUtility.keyboardControl == request.CapturedKeyboardControl;
 
     // Waylith's GUI ignores the control id that DoTextField gets. Its text fields take focus by GUI.ControlIdFor, a hash
-    // of the field's screen rect, unless the field has a control name. Unity uses the control id.
+    // of the field's screen rect, unless the field has a control name. A named field takes an id from its name, and each
+    // field that repeats a name in one window takes an id of its own. The name waits in GUI._nextControlName until the
+    // field draws. The field that takes the name in GUI._pendingFocusName also takes the focus. Unity uses the control id.
     private static readonly Func<Rect, int> WaylithTextFieldId = CreateWaylithTextFieldId();
+    private static readonly FieldInfo WaylithNextControlName = CreateWaylithNameField("_nextControlName");
+    private static readonly FieldInfo WaylithPendingFocusName = CreateWaylithNameField("_pendingFocusName");
 
     private static Func<Rect, int> CreateWaylithTextFieldId()
     {
         var method = AccessTools.Method(typeof(GUI), "ControlIdFor", [typeof(Rect)]);
         return method == null || method.ReturnType != typeof(int) ? null : AccessTools.MethodDelegate<Func<Rect, int>>(method);
+    }
+
+    private static FieldInfo CreateWaylithNameField(string name)
+    {
+        var field = AccessTools.Field(typeof(GUI), name);
+        return field == null || !field.IsStatic || field.IsInitOnly || field.IsLiteral || field.FieldType != typeof(string) ? null : field;
     }
 
     public static void FocusPendingTextField(int controlId, Rect position)
@@ -967,6 +953,24 @@ internal static partial class RimBridgeUiWorkbench
             return;
 
         _focusNextTextField = false;
+        var requestedName = _pendingText?.ControlName;
+        var drawnName = WaylithNextControlName?.GetValue(null) as string;
+        if (!string.IsNullOrEmpty(drawnName)
+            && (requestedName == null || string.Equals(requestedName, drawnName, StringComparison.Ordinal))
+            && WaylithPendingFocusName != null)
+        {
+            // Waylith gives the focus to this draw when it consumes its name.
+            WaylithPendingFocusName.SetValue(null, drawnName);
+            return;
+        }
+
+        var fallbackName = requestedName ?? drawnName;
+        if (!string.IsNullOrEmpty(fallbackName))
+        {
+            GUI.FocusControl(fallbackName);
+            return;
+        }
+
         GUIUtility.keyboardControl = WaylithTextFieldId?.Invoke(position) ?? controlId;
     }
 

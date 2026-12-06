@@ -563,7 +563,7 @@ Parameters: none.
 Inspect one map cell, including terrain layers, things, blueprints, frames, designations, zones, and areas
 
 Returns:
-- terrainDefName is the top terrain. underTerrainDefName is the terrain under a floor. foundationDefName is a foundation such as a bridge or the Odyssey substructure. polluted is reported with Biotech. vacuum is reported with Odyssey when the cell is in vacuum, from 0 to 1.
+- terrainDefName is the top terrain. underTerrainDefName is the terrain under a floor. foundationDefName is a foundation such as a bridge or the Odyssey substructure. polluted is reported with Biotech. vacuum is reported with Odyssey when the cell is in vacuum, from 0 to 1. Thing rows include forbidden if the thing can be forbidden. Door rows also include open, holdOpen and freePassage in door.
 
 Parameters:
 - `x` (`int`, `required`): Target cell x coordinate
@@ -582,23 +582,25 @@ Parameters:
 
 ### `rimworld/list_buildings`
 
-List the current map's buildings with position, covered cells, rotation, faction, hit points and power state, filtered by def, architect category or player ownership
+List the current map's buildings with position, covered cells, rotation, faction, hit points, power state, forbidden state and door state, filtered by def, architect category or player ownership
 
 Returns:
-- The buildings, paged. Frames of buildings under construction are included. Blueprints, natural rock and plants are not. The def name of a frame starts with Frame_, and frameBuildDefName is the def that the frame builds. A frame has no architect category, so a category filter does not list it. An unknown defName or category fails. position is the cell where the game places the building. It lies inside occupiedRect but is not always its center. occupiedRect is the rectangle of cells that the building covers after rotation. Its x and z are the south-west cell, as for rimworld/get_cells_info. rotation is north, east, south or west and is omitted when the def does not rotate. hitPoints and maxHitPoints are omitted when the def has no hit points. powerOn is omitted when the building has no power trader. Use rimworld/list_power_nets for watts and stored energy. page.total is the number of buildings after the filters. The reply includes page.nextOffset when more buildings remain.
+- The buildings, paged. Frames of buildings under construction are included. Blueprints, natural rock and plants are not. The def name of a frame starts with Frame_, and frameBuildDefName is the def that the frame builds. A frame has no architect category, so a category filter does not list it. An unknown defName or category fails. position is the cell where the game places the building. It lies inside occupiedRect but is not always its center. occupiedRect is the rectangle of cells that the building covers after rotation. Its x and z are the south-west cell, as for rimworld/get_cells_info. rotation is north, east, south or west and is omitted when the def does not rotate. hitPoints and maxHitPoints are omitted when the def has no hit points. powerOn is omitted when the building has no power trader. Use rimworld/list_power_nets for watts and stored energy. forbidden is omitted when the building cannot be forbidden. door is omitted when the building is not a door. The frame of a door under construction is not a door. door.open is true while the door is open. door.holdOpen is true when the Hold open toggle is on. The toggle does not open a shut door. door.freePassage is true when the door is open and will not close soon. Then a pawn that cannot open the door can also go through. door.pawnCanOpen is the result of the game's door check for the pawn that pawnName or pawnId gives. It is true when that pawn can open the door while it is shut. It does not include the forbidden state. door.pawnCanOpen is omitted when you do not give a pawn. An unknown pawn fails. page.total is the number of buildings after the filters. The reply includes page.nextOffset when more buildings remain.
 
 Parameters:
 - `defName` (`string`, `optional`, default `null`): Optional def name such as Wall or Battery. The filter ignores case
 - `category` (`string`, `optional`, default `null`): Optional architect category. Give the architect-category id from rimworld/list_architect_categories or the DesignationCategoryDef name, for example Structure
 - `playerOnly` (`bool`, `optional`, default `false`): True to list only the player's buildings
 - `offset` (`int`, `optional`, default `0`): Zero-based building offset for paging. The reply includes page.nextOffset when more buildings remain
+- `pawnName` (`string`, `optional`, default `null`): Optional current-map pawn name. When you give a pawn, each door row includes door.pawnCanOpen for that pawn
+- `pawnId` (`string`, `optional`, default `null`): Optional stable current-map pawn id from rimworld/list_pawns. When you give a pawn, each door row includes door.pawnCanOpen for that pawn
 
 ### `rimworld/get_cells_info`
 
 Inspect every map cell in a rectangle up to 1024 cells, including terrain layers, things, blueprints, frames, designations, zones, and areas
 
 Returns:
-- terrain is the top terrain. underTerrain is the terrain under a floor. foundation is a foundation such as a bridge or the Odyssey substructure. polluted is true for a polluted cell with Biotech. vacuum is the vacuum of the cell with Odyssey, from 0 to 1. A null field does not apply to the cell.
+- terrain is the top terrain. underTerrain is the terrain under a floor. foundation is a foundation such as a bridge or the Odyssey substructure. polluted is true for a polluted cell with Biotech. vacuum is the vacuum of the cell with Odyssey, from 0 to 1. A null field does not apply to the cell. Thing rows include forbidden if the thing can be forbidden. Door rows also include open, holdOpen and freePassage in door.
 
 Parameters:
 - `x` (`int`, `required`): South-west cell x coordinate. This is the cell with the lowest x and the lowest z in the rectangle
@@ -726,7 +728,7 @@ Parameters:
 - `charsPerSecond` (`float`, `optional`, default `9f`): Approximate typing speed in characters per second for typed mode
 - `jitterPercent` (`int`, `optional`, default `35`): Random per-character timing variation in percent for typed mode, so the cadence reads as human
 - `clearFirst` (`bool`, `optional`, default `true`): Select the field's existing content before the first character in typed mode so the new text replaces it; false appends at the end of the existing text
-- `controlName` (`string`, `optional`, default `null`): Optional GUI control name of the field (GUI.SetNextControlName). When provided, focus goes through GUI.FocusControl; otherwise the field is focused through its IMGUI control id
+- `controlName` (`string`, `optional`, default `null`): Optional GUI control name of the field. The tool focuses the target field when it draws. On Waylith, fields can share a name and the target id selects the field.
 - `timeoutMs` (`int`, `optional`, default `0`): Maximum time to wait for completion. Zero derives a timeout from the text length and typing speed.
 
 ### `rimworld/press_key`
