@@ -43,6 +43,13 @@ internal static class SmokeScenarioCatalog
     public const string SaveModCompatibilityGuardScenarioName = "save-mod-compatibility-guard";
     public const string SaveModCompatibilityOverrideScenarioName = "save-mod-compatibility-override";
     public const string ScreenshotCaptureScenarioName = "screenshot-capture";
+    public const string CameraStateWithoutMapScenarioName = "camera-state-without-map";
+    public const string MissingMapTargetScenarioName = "missing-map-target";
+    public const string ArchitectSingleCellZoneScenarioName = "architect-single-cell-zone";
+    public const string MapLeftClickSelectionScenarioName = "map-left-click-selection";
+    public const string MapShiftRightClickQueueScenarioName = "map-shift-right-click-queue";
+    public const string UltrafastBoostOptInScenarioName = "ultrafast-boost-opt-in";
+    public const string WorldMainTabScenarioName = "world-main-tab";
     private const string SaveLoadRoundTripSaveName = "rimbridge_live_smoke_save_load_roundtrip";
     private const string SaveModCompatibilityFixtureName = "rimbridge_live_smoke_missing_mod_guard";
     private const string SaveModCompatibilityOverrideFixtureName = "rimbridge_live_smoke_missing_mod_override";
@@ -204,6 +211,48 @@ internal static class SmokeScenarioCatalog
                 Name = ScreenshotCaptureScenarioName,
                 Description = "Ensure a playable game exists, frame a real pawn, capture a screenshot, and verify the file artifact.",
                 RunAsync = RunScreenshotCaptureAsync
+            },
+            [CameraStateWithoutMapScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = CameraStateWithoutMapScenarioName,
+                Description = "Return to the main menu, verify the camera state reports an unavailable camera without opening blocking attention, then read it again in a playable game.",
+                RunAsync = RunCameraStateWithoutMapAsync
+            },
+            [MissingMapTargetScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = MissingMapTargetScenarioName,
+                Description = "Look up a thing id that is not on the current map, verify an ordinary not-found failure without blocking attention, and verify that pausing still works.",
+                RunAsync = RunMissingMapTargetAsync
+            },
+            [ArchitectSingleCellZoneScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = ArchitectSingleCellZoneScenarioName,
+                Description = "Apply the stockpile zone designator to one cell, verify that a zone was created there, and delete it again.",
+                RunAsync = RunArchitectSingleCellZoneAsync
+            },
+            [MapLeftClickSelectionScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = MapLeftClickSelectionScenarioName,
+                Description = "Clear the selection, left-click a visible colonist's cell through the live map click path, and verify that the colonist is selected.",
+                RunAsync = RunMapLeftClickSelectionAsync
+            },
+            [MapShiftRightClickQueueScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = MapShiftRightClickQueueScenarioName,
+                Description = "Give a drafted colonist a move order, then a Shift right-click move order, and verify from job-tracker logs that the second order was queued instead of replacing the first.",
+                RunAsync = RunMapShiftRightClickQueueAsync
+            },
+            [UltrafastBoostOptInScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = UltrafastBoostOptInScenarioName,
+                Description = "Verify that a freshly started game leaves the ultrafast speed boost off, and that Ultrafast playback restores the boost value it found.",
+                RunAsync = RunUltrafastBoostOptInAsync
+            },
+            [WorldMainTabScenarioName] = new SmokeScenarioDefinition
+            {
+                Name = WorldMainTabScenarioName,
+                Description = "Open the World main button through rimworld/open_main_tab, verify the world view opens without blocking attention, and close it again.",
+                RunAsync = RunWorldMainTabAsync
             }
         };
 
@@ -5414,5 +5463,291 @@ internal static class SmokeScenarioCatalog
         var width = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(16, 4));
         var height = BinaryPrimitives.ReadInt32BigEndian(header.AsSpan(20, 4));
         return (width, height);
+    }
+
+    private static async Task RunCameraStateWithoutMapAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await EnsureDebugGameEntrySceneAsync(context, "camera_without_map.entry", cancellationToken);
+
+        var camera = await context.CallGameToolAsync("camera_without_map.read", "rimworld/get_camera_state", new { }, cancellationToken);
+        await AssertNoOpenAttentionAsync(context, "camera_without_map.attention", "Reading the camera state at the main menu", cancellationToken);
+        if (camera.Success || JsonNodeHelpers.ReadBoolean(camera.StructuredContent, "available") != false)
+            throw new InvalidOperationException($"Reading the camera state at the main menu must report an unavailable camera. {camera.Message}".Trim());
+
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        var playable = await context.CallGameToolAsync("camera_without_map.read_playable", "rimworld/get_camera_state", new { }, cancellationToken);
+        context.EnsureSucceeded(playable, "Reading the camera state in a playable game");
+    }
+
+    private static async Task RunMissingMapTargetAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("missing_map_target.wait_for_long_event_idle", cancellationToken);
+
+        var lookup = await context.CallGameToolAsync("missing_map_target.lookup", "rimworld/get_map_target_info", new
+        {
+            thingId = "RimBridgeLiveSmokeMissingThing_0"
+        }, cancellationToken);
+        await AssertNoOpenAttentionAsync(context, "missing_map_target.attention", "Looking up a missing current-map thing", cancellationToken);
+        if (lookup.Success)
+            throw new InvalidOperationException("Looking up a missing current-map thing must fail.");
+        if (!lookup.Message.Contains("RimBridgeLiveSmokeMissingThing_0", StringComparison.Ordinal))
+            throw new InvalidOperationException($"The missing-thing failure must name the requested id. {lookup.Message}");
+
+        var pause = await context.CallGameToolAsync("missing_map_target.pause", "rimworld/pause_game", new { pause = true }, cancellationToken);
+        context.EnsureSucceeded(pause, "Pausing after a missing-thing lookup");
+    }
+
+    private static async Task RunArchitectSingleCellZoneAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("architect_single_zone.wait_for_long_event_idle", cancellationToken);
+
+        var categories = await context.CallGameToolAsync("architect_single_zone.list_categories", "rimworld/list_architect_categories", new
+        {
+            includeHidden = false,
+            includeEmpty = false
+        }, cancellationToken);
+        context.EnsureSucceeded(categories, "Listing architect categories");
+        var zoneCategoryId = ResolveArchitectCategoryId(JsonNodeHelpers.ReadArray(categories.StructuredContent, "categories"), "Zone");
+
+        var designators = await context.CallGameToolAsync("architect_single_zone.list_designators", "rimworld/list_architect_designators", new
+        {
+            categoryId = zoneCategoryId,
+            includeHidden = false
+        }, cancellationToken);
+        context.EnsureSucceeded(designators, "Listing zone designators");
+        var stockpileDesignatorId = ResolveArchitectDesignatorIdByClassName(
+            JsonNodeHelpers.ReadArray(designators.StructuredContent, "designators"),
+            "RimWorld.Designator_ZoneAddStockpile_Resources");
+
+        var colonists = await context.CallGameToolAsync("architect_single_zone.list_colonists", "rimworld/list_colonists", new
+        {
+            currentMapOnly = true
+        }, cancellationToken);
+        context.EnsureSucceeded(colonists, "Listing current-map colonists for zone placement");
+
+        var cell = await FindAcceptedArchitectPlacementCellAsync(
+            context,
+            "architect_single_zone.find_cell",
+            stockpileDesignatorId,
+            colonists.StructuredContent,
+            new HashSet<string>(StringComparer.Ordinal),
+            cancellationToken,
+            minRadius: 20,
+            maxRadius: 34,
+            preflightAsync: RectangleHasNoZoneAsync);
+
+        var placement = await context.CallGameToolAsync("architect_single_zone.apply", "rimworld/apply_architect_designator", new
+        {
+            designatorId = stockpileDesignatorId,
+            x = cell.X,
+            z = cell.Z,
+            width = 1,
+            height = 1,
+            keepSelected = false
+        }, cancellationToken);
+        context.EnsureSucceeded(placement, $"Applying the stockpile zone designator to cell ({cell.X}, {cell.Z})");
+
+        var zoneId = JsonNodeHelpers.ReadString(placement.StructuredContent, "zone", "id");
+        if (string.IsNullOrWhiteSpace(zoneId) || JsonNodeHelpers.ReadBoolean(placement.StructuredContent, "zone", "created") != true)
+            throw new InvalidOperationException("A single-cell stockpile placement must report the zone it created.");
+
+        var cellInfo = await context.CallGameToolAsync("architect_single_zone.cell_info", "rimworld/get_cell_info", new
+        {
+            x = cell.X,
+            z = cell.Z
+        }, cancellationToken);
+        context.EnsureSucceeded(cellInfo, $"Reading cell info for ({cell.X}, {cell.Z})");
+        if (!string.Equals(JsonNodeHelpers.ReadString(cellInfo.StructuredContent, "cell", "zone", "id"), zoneId, StringComparison.Ordinal))
+            throw new InvalidOperationException("The placed cell must belong to the reported zone.");
+
+        var deleteZone = await context.CallGameToolAsync("architect_single_zone.delete_zone", "rimworld/delete_zone", new { zoneId }, cancellationToken);
+        context.EnsureSucceeded(deleteZone, "Deleting the single-cell stockpile zone");
+    }
+
+    private static async Task RunMapLeftClickSelectionAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("map_left_click.wait_for_long_event_idle", cancellationToken);
+
+        var pause = await context.CallGameToolAsync("map_left_click.pause", "rimworld/pause_game", new { pause = true }, cancellationToken);
+        context.EnsureSucceeded(pause, "Pausing before the map click");
+
+        var colonists = await context.CallGameToolAsync("map_left_click.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
+        context.EnsureSucceeded(colonists, "Listing current-map colonists");
+        var colonist = JsonNodeHelpers.ReadArray(colonists.StructuredContent, "colonists").FirstOrDefault()
+            ?? throw new InvalidOperationException("The map click scenario needs a current-map colonist.");
+        var pawnId = JsonNodeHelpers.ReadString(colonist, "pawnId");
+        var x = JsonNodeHelpers.ReadInt32(colonist, "position", "x") ?? throw new InvalidOperationException("The colonist has no x position.");
+        var z = JsonNodeHelpers.ReadInt32(colonist, "position", "z") ?? throw new InvalidOperationException("The colonist has no z position.");
+
+        var jump = await context.CallGameToolAsync("map_left_click.jump_camera", "rimworld/jump_camera_to_pawn", new { pawnId }, cancellationToken);
+        context.EnsureSucceeded(jump, "Centering the camera on the colonist");
+        var clear = await context.CallGameToolAsync("map_left_click.clear_selection", "rimworld/clear_selection", new { }, cancellationToken);
+        context.EnsureSucceeded(clear, "Clearing the selection before the map click");
+
+        var click = await context.CallGameToolAsync("map_left_click.click", "rimworld/click_cell", new { x, z, button = "left" }, cancellationToken);
+        context.EnsureSucceeded(click, $"Left-clicking cell ({x}, {z})");
+
+        var selected = JsonNodeHelpers.ReadArray(click.StructuredContent, "selectionAfter", "selectedObjects")
+            .Select(item => JsonNodeHelpers.ReadString(item, "id"))
+            .ToList();
+        // A selection opens the Inspect pane, which later scenarios do not expect.
+        await context.CallGameToolAsync("map_left_click.clear_selection_after", "rimworld/clear_selection", new { }, cancellationToken);
+        if (!selected.Contains(pawnId))
+            throw new InvalidOperationException($"Left-clicking the cell of colonist {pawnId} must select it. Selected: [{string.Join(", ", selected)}].");
+    }
+
+    private static async Task RunMapShiftRightClickQueueAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("map_shift_queue.wait_for_long_event_idle", cancellationToken);
+
+        var pause = await context.CallGameToolAsync("map_shift_queue.pause", "rimworld/pause_game", new { pause = true }, cancellationToken);
+        context.EnsureSucceeded(pause, "Pausing before the move orders");
+
+        var colonists = await context.CallGameToolAsync("map_shift_queue.list_colonists", "rimworld/list_colonists", new { currentMapOnly = true }, cancellationToken);
+        context.EnsureSucceeded(colonists, "Listing current-map colonists");
+        var colonist = JsonNodeHelpers.ReadArray(colonists.StructuredContent, "colonists").FirstOrDefault()
+            ?? throw new InvalidOperationException("The queued-order scenario needs a current-map colonist.");
+        var pawnId = JsonNodeHelpers.ReadString(colonist, "pawnId");
+        var x = JsonNodeHelpers.ReadInt32(colonist, "position", "x") ?? throw new InvalidOperationException("The colonist has no x position.");
+        var z = JsonNodeHelpers.ReadInt32(colonist, "position", "z") ?? throw new InvalidOperationException("The colonist has no z position.");
+
+        var first = await FindStandableCellAsync(context, "map_shift_queue.find_first", x, z, 6, 12, cancellationToken);
+        var second = await FindStandableCellAsync(context, "map_shift_queue.find_second", x, z, 13, 20, cancellationToken);
+        if (Math.Abs(first.X - second.X) + Math.Abs(first.Z - second.Z) < 3)
+            throw new InvalidOperationException($"The cell searches returned destinations too close together: ({first.X}, {first.Z}) and ({second.X}, {second.Z}).");
+
+        var draft = await context.CallGameToolAsync("map_shift_queue.draft", "rimworld/set_draft", new { pawnId, drafted = true }, cancellationToken);
+        context.EnsureSucceeded(draft, "Drafting the colonist");
+        try
+        {
+            var jump = await context.CallGameToolAsync("map_shift_queue.jump_camera", "rimworld/jump_camera_to_pawn", new { pawnId }, cancellationToken);
+            context.EnsureSucceeded(jump, "Centering the camera on the colonist");
+            var select = await context.CallGameToolAsync("map_shift_queue.select", "rimworld/select_pawn", new { pawnId }, cancellationToken);
+            context.EnsureSucceeded(select, "Selecting the drafted colonist");
+
+            var logging = await context.CallGameToolAsync("map_shift_queue.enable_job_logging", "rimworld/set_colonist_job_logging", new { pawnId, enabled = true }, cancellationToken);
+            context.EnsureSucceeded(logging, "Enabling job-tracker logging");
+            var logCursor = JsonNodeHelpers.ReadInt32(logging.StructuredContent, "logCursor") ?? 0;
+
+            var firstOrder = await context.CallGameToolAsync("map_shift_queue.first_order", "rimworld/right_click_cell", new { x = first.X, z = first.Z }, cancellationToken);
+            context.EnsureSucceeded(firstOrder, $"Ordering a move to ({first.X}, {first.Z})");
+
+            var queuedOrder = await context.CallGameToolAsync("map_shift_queue.shift_order", "rimworld/right_click_cell", new
+            {
+                x = second.X,
+                z = second.Z,
+                modifiers = "shift"
+            }, cancellationToken);
+            context.EnsureSucceeded(queuedOrder, $"Shift-ordering a move to ({second.X}, {second.Z})");
+
+            var logs = await context.CallGameToolAsync("map_shift_queue.read_logs", "rimbridge/list_logs", new { afterSequence = logCursor, limit = 100 }, cancellationToken);
+            context.EnsureSucceeded(logs, "Reading job-tracker logs");
+            var messages = JsonNodeHelpers.ReadArray(logs.StructuredContent, "logs")
+                .Select(entry => JsonNodeHelpers.ReadString(entry, "Message") ?? string.Empty)
+                .ToList();
+            // Job strings name their target as "A = (x, 0, z)".
+            var firstTarget = $"({first.X}, 0, {first.Z})";
+            var secondTarget = $"({second.X}, 0, {second.Z})";
+            if (!messages.Any(message => message.Contains("StartJob [Goto", StringComparison.Ordinal) && message.Contains(firstTarget, StringComparison.Ordinal)))
+                throw new InvalidOperationException($"The first right-click did not start a move to {firstTarget}.");
+            if (!messages.Any(message => message.Contains("TryTakeOrderedJob", StringComparison.Ordinal) && message.Contains(secondTarget, StringComparison.Ordinal)))
+                throw new InvalidOperationException($"The Shift right-click did not order a move to {secondTarget}.");
+            if (messages.Any(message => message.Contains("StartJob", StringComparison.Ordinal) && message.Contains(secondTarget, StringComparison.Ordinal)))
+                throw new InvalidOperationException("The Shift right-click replaced the active move instead of queueing it.");
+        }
+        finally
+        {
+            await context.CallGameToolAsync("map_shift_queue.disable_job_logging", "rimworld/set_colonist_job_logging", new { pawnId, enabled = false }, cancellationToken);
+            await context.CallGameToolAsync("map_shift_queue.undraft", "rimworld/set_draft", new { pawnId, drafted = false }, cancellationToken);
+            await context.CallGameToolAsync("map_shift_queue.clear_selection", "rimworld/clear_selection", new { }, cancellationToken);
+        }
+    }
+
+    private static async Task<(int X, int Z)> FindStandableCellAsync(
+        SmokeScenarioContext context,
+        string stepName,
+        int x,
+        int z,
+        int minRadius,
+        int maxRadius,
+        CancellationToken cancellationToken)
+    {
+        var result = await context.CallGameToolAsync(stepName, "rimworld/find_random_cell_near", new
+        {
+            x,
+            z,
+            startingSearchRadius = minRadius,
+            maxSearchRadius = maxRadius,
+            requireStandable = true,
+            requireNotFogged = true,
+            requireNoImpassableThings = true
+        }, cancellationToken);
+        context.EnsureSucceeded(result, $"Finding a standable cell {minRadius}-{maxRadius} cells from ({x}, {z})");
+        return (
+            JsonNodeHelpers.ReadInt32(result.StructuredContent, "cell", "x") ?? throw new InvalidOperationException("The cell search returned no x."),
+            JsonNodeHelpers.ReadInt32(result.StructuredContent, "cell", "z") ?? throw new InvalidOperationException("The cell search returned no z."));
+    }
+
+    private static async Task RunUltrafastBoostOptInAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        var startedFresh = context.StartedGameByHarness;
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("ultrafast_boost.wait_for_long_event_idle", cancellationToken);
+
+        var startupBoost = await ReadUltraSpeedBoostAsync(context, "ultrafast_boost.read_startup", cancellationToken);
+        if (!startedFresh)
+            context.Note("Reused a running game, so the startup default of the ultrafast speed boost was not checked.");
+        else if (startupBoost)
+            throw new InvalidOperationException("A freshly started game must leave TickManager.UltraSpeedBoost off.");
+
+        var disable = await context.CallGameToolAsync("ultrafast_boost.disable", "rimworld/set_time_speed", new { speed = "Paused", ultraSpeedBoost = false }, cancellationToken);
+        context.EnsureSucceeded(disable, "Turning the ultrafast speed boost off");
+
+        var play = await context.CallGameToolAsync("ultrafast_boost.play_ultrafast", "rimworld/play_for", new { durationMs = 300, speed = "Ultrafast" }, cancellationToken);
+        context.EnsureSucceeded(play, "Playing briefly at Ultrafast");
+
+        if (await ReadUltraSpeedBoostAsync(context, "ultrafast_boost.read_after_play", cancellationToken))
+            throw new InvalidOperationException("Ultrafast playback must restore the ultrafast speed boost value it found.");
+    }
+
+    private static async Task RunWorldMainTabAsync(SmokeScenarioContext context, CancellationToken cancellationToken)
+    {
+        await context.EnsurePlayableGameAsync(cancellationToken);
+        await context.WaitForLongEventIdleAsync("world_tab.wait_for_long_event_idle", cancellationToken);
+
+        var open = await context.CallGameToolAsync("world_tab.open", "rimworld/open_main_tab", new { mainTabId = "main-tab:World" }, cancellationToken);
+        await AssertNoOpenAttentionAsync(context, "world_tab.attention", "Opening the World main tab", cancellationToken);
+        context.EnsureSucceeded(open, "Opening the World main tab");
+        if (JsonNodeHelpers.ReadBoolean(open.StructuredContent, "after", "worldViewOpen") != true)
+            throw new InvalidOperationException("Opening the World main tab must open the world view.");
+
+        var close = await context.CallGameToolAsync("world_tab.close", "rimworld/close_main_tab", new { mainTabId = "main-tab:World" }, cancellationToken);
+        context.EnsureSucceeded(close, "Closing the World main tab");
+        if (JsonNodeHelpers.ReadBoolean(close.StructuredContent, "after", "worldViewOpen") != false)
+            throw new InvalidOperationException("Closing the World main tab must return to the map.");
+    }
+
+    private static async Task<bool> ReadUltraSpeedBoostAsync(SmokeScenarioContext context, string stepName, CancellationToken cancellationToken)
+    {
+        var probe = await context.CallGameToolAsync(stepName, "rimworld/set_time_speed", new { speed = "Paused", ultraSpeedBoost = (bool?)null }, cancellationToken);
+        context.EnsureSucceeded(probe, "Reading the ultrafast speed boost");
+        return JsonNodeHelpers.ReadBoolean(probe.StructuredContent, "currentUltraSpeedBoost")
+            ?? throw new InvalidOperationException("The time-speed response did not report currentUltraSpeedBoost.");
+    }
+
+    private static async Task AssertNoOpenAttentionAsync(SmokeScenarioContext context, string stepName, string actionDescription, CancellationToken cancellationToken)
+    {
+        var attention = await context.CallServerToolAsync(stepName, "games.get_attention", new { gameId = context.GameId }, cancellationToken);
+        var item = JsonNodeHelpers.GetPath(attention.StructuredContent, "attention");
+        var attentionId = JsonNodeHelpers.ReadString(item, "attentionId");
+        if (string.IsNullOrWhiteSpace(attentionId))
+            return;
+
+        await context.CallServerToolAsync($"{stepName}.ack", "games.ack_attention", new { gameId = context.GameId, attentionId }, cancellationToken);
+        throw new InvalidOperationException($"{actionDescription} opened blocking attention: {JsonNodeHelpers.ReadString(item, "summary")}");
     }
 }

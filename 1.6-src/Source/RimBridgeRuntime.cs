@@ -63,7 +63,8 @@ internal static class RimBridgePatches
                 original: AccessTools.Method(typeof(Root), nameof(Root.Update)),
                 postfix: new HarmonyMethod(typeof(Root_Update_Patch), nameof(Root_Update_Patch.Postfix)));
             _essentialApplied = true;
-            Log.Message("[RimBridge] Applied essential Harmony patches.");
+            if (RimBridgeStartupTiming.IsVerbose())
+                Log.Message("[RimBridge] Applied essential Harmony patches.");
         }
         catch (Exception ex)
         {
@@ -100,7 +101,8 @@ internal static class RimBridgePatches
 
         if (OptionalPatchFailures.Count == 0)
         {
-            Log.Message($"[RimBridge] Applied {_optionalPatchSuccessCount} optional Harmony patch classes.");
+            if (RimBridgeStartupTiming.IsVerbose())
+                Log.Message($"[RimBridge] Applied {_optionalPatchSuccessCount} optional Harmony patch classes.");
             return;
         }
 
@@ -114,9 +116,10 @@ internal static class PrefsData_Apply_BackgroundBridge_Patch
     [HarmonyPriority(Priority.Last)]
     public static void Postfix()
     {
-        // Native session cleanup reapplies preferences. Keep the bridge's existing
-        // background execution contract without changing the saved preference.
-        Application.runInBackground = true;
+        // Native session cleanup reapplies preferences. Under GABS, keep the game running unfocused
+        // without changing the saved preference; otherwise the player's own setting stays in effect.
+        if (Lib.GAB.Gabp.IsRunningUnderGabs())
+            Application.runInBackground = true;
     }
 }
 
@@ -200,15 +203,11 @@ internal static class RimBridgeMainThread
 
     private static readonly Queue<IMainThreadWorkItem> Pending = [];
     private static readonly object Sync = new();
-    private static int _mainThreadId;
 
-    public static void Initialize()
-    {
-        if (_mainThreadId == 0)
-            _mainThreadId = Thread.CurrentThread.ManagedThreadId;
-    }
-
-    public static bool IsMainThread => Thread.CurrentThread.ManagedThreadId == _mainThreadId;
+    // Mod constructors run on the play-data loading thread, so a thread id taken there
+    // names that thread, and once it exits the runtime can hand its id to a pool thread.
+    // The engine records the real main thread before any mod loads.
+    public static bool IsMainThread => UnityData.IsInMainThread;
 
     public static void Pump()
     {

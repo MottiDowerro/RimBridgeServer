@@ -1,4 +1,6 @@
 using System;
+using System.Net;
+using System.Net.Sockets;
 using System.Diagnostics;
 using System.Reflection;
 using Lib.GAB.Server;
@@ -42,7 +44,7 @@ internal static class RimBridgeStartup
             alreadyStarted = _started;
         }
 
-        if (shouldLog)
+        if (shouldLog && RimBridgeStartupTiming.IsVerbose())
         {
             Log.Message(alreadyStarted
                 ? "[RimBridge] Play-data load complete; bridge services are already available."
@@ -93,17 +95,22 @@ internal static class RimBridgeStartup
                     RimBridgeCapabilities.Initialize();
                 using (RimBridgeStartupTiming.Phase("logs.initialize"))
                     RimBridgeLogs.Initialize(RimBridgeCapabilities.LogJournal);
-                using (RimBridgeStartupTiming.Phase("application.run-in-background"))
-                    Application.runInBackground = true;
-                using (RimBridgeStartupTiming.Phase("debug.playback-defaults"))
+                // Automation wants a game that keeps running unfocused and shows its tick rate. Only a GABS launch
+                // changes these player-visible settings; a player who just has the mod installed keeps their own.
+                var usingGabsConfig = Lib.GAB.Gabp.IsRunningUnderGabs();
+                if (usingGabsConfig)
                 {
-                    typeof(DebugViewSettings)
-                        .GetField("showTpsCounter", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
-                        ?.SetValue(null, true);
-                    typeof(TickManager)
-                        .GetField("UltraSpeedBoost", BindingFlags.Static | BindingFlags.NonPublic)
-                        ?.SetValue(null, true);
+                    using (RimBridgeStartupTiming.Phase("application.run-in-background"))
+                        Application.runInBackground = true;
+                    using (RimBridgeStartupTiming.Phase("debug.playback-defaults"))
+                    {
+                        typeof(DebugViewSettings)
+                            .GetField("showTpsCounter", BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)
+                            ?.SetValue(null, true);
+                    }
                 }
+                // TickManager.UltraSpeedBoost is left alone here: it changes speed 4 for normal play too
+                // (and for mods that mirror vanilla's boost branch). Playback tools enable it per run.
 
                 RimBridgeTools tools;
                 using (RimBridgeStartupTiming.Phase("tools.construct"))
@@ -118,12 +125,10 @@ internal static class RimBridgeStartup
                         .UseGabsEnvironmentIfAvailable();
                 }
 
-                var usingGabsConfig = Lib.GAB.Gabp.IsRunningUnderGabs();
-
                 using (RimBridgeStartupTiming.Phase("gabp.server.build"))
                 {
                     _server = builder
-                        .UsePortIfNotSet(5174)
+                        .UsePortIfNotSet(usingGabsConfig ? 5174 : ChooseStandalonePort(5174))
                         .EnableAttentionSupport()
                         .Build();
                 }
@@ -181,6 +186,28 @@ internal static class RimBridgeStartup
             return System.Threading.Tasks.Task.FromResult(value);
         }
     }
+
+    // Standalone clients read the port from the log. When another process, often a second game instance,
+    // already holds the preferred port, take a free loopback port instead of failing to start.
+    private static int ChooseStandalonePort(int preferredPort)
+    {
+        foreach (var port in new[] { preferredPort, 0 })
+        {
+            try
+            {
+                var probe = new TcpListener(IPAddress.Loopback, port);
+                probe.Start();
+                var chosen = ((IPEndPoint)probe.LocalEndpoint).Port;
+                probe.Stop();
+                return chosen;
+            }
+            catch (SocketException)
+            {
+            }
+        }
+
+        return preferredPort;
+    }
 }
 
 internal static class RimBridgeStartupTiming
@@ -196,18 +223,19 @@ internal static class RimBridgeStartupTiming
 
     public static void LogCompletedPhase(string name, long startedElapsedMilliseconds)
     {
-        if (!IsDebugTimingEnabled())
+        if (!IsVerbose())
             return;
 
         var ended = Clock.ElapsedMilliseconds;
         Log.Warning($"[RimBridge] STARTUP_TIMING phase={name} durationMs={ended - startedElapsedMilliseconds} elapsedMs={ended}");
     }
 
-    private static bool IsDebugTimingEnabled()
+    // Routine startup diagnostics only go to the log when the player enabled verbose logging.
+    internal static bool IsVerbose()
     {
         try
         {
-            return Prefs.DevMode;
+            return Prefs.LogVerbose;
         }
         catch
         {
